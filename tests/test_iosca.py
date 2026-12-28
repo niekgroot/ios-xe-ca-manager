@@ -669,6 +669,22 @@ def test_cli_expiring_reports_a_stale_crl(capsys):
     assert cli.run(t, N, a, "cron") == 1
 
 
+def test_interactive_new_key_one_pem_with_encrypted_key(s, tmp_path):
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    out = drive(s, ["n", "2", "wlc.example.net", "", "192.0.2.2", "3", "q"], tmp_path, ["long-enough-pw"] * 2)
+    assert "Issued serial 02 to wlc.example.net" in out
+    f = tmp_path / "wlc.example.net-with-key.pem"
+    body = f.read_text()
+    assert unix_mode(f) in (0o600, None)
+    # certificate, CA, then the key in the traditional encrypted format old OpenSSL (AireOS) reads
+    assert [l for l in body.splitlines() if l.startswith("-----BEGIN")] == [
+        "-----BEGIN CERTIFICATE-----", "-----BEGIN CERTIFICATE-----", "-----BEGIN RSA PRIVATE KEY-----"]
+    assert "Proc-Type: 4,ENCRYPTED" in body
+    key = load_pem_private_key(body[body.index("-----BEGIN RSA"):].encode(), b"long-enough-pw")
+    cert = x509.load_pem_x509_certificate(body.encode())
+    assert cert.public_key() == key.public_key() and no_private_key_stored(s)
+
+
 def test_interactive_new_key_https_files(s, tmp_path):
     out = drive(s, ["n", "2", "grafana.example.net", "", "192.0.2.74", "", "q"], tmp_path)
     assert "Issued serial 02 to grafana.example.net" in out and "kept no copy" in out
@@ -691,7 +707,7 @@ def test_interactive_new_key_vpn_p12(s, tmp_path):
 
 def test_interactive_csr_only_sends_nothing(s, tmp_path):
     issued = len(s.sim.issued)
-    out = drive(s, ["n", "2", "nas.example.net", "", "", "3", "q"], tmp_path)
+    out = drive(s, ["n", "2", "nas.example.net", "", "", "4", "q"], tmp_path)
     submitted = [c for c in s.sim.sent if "request pkcs10" in c]
     assert "Nothing was sent" in out and not submitted and not s.sim.reqs and len(s.sim.issued) == issued
     req = x509.load_pem_x509_csr((tmp_path / "nas.example.net.csr").read_bytes())

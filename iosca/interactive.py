@@ -411,22 +411,23 @@ class App:
 
     def choose_output(self, default, csr_only=False):
         """Ask how the device takes its key. Returns (format, password) or None."""
-        opts = {"1": "p12", "2": "pem"}
+        opts = {"1": "p12", "2": "pem", "3": "pem+key"}
         self.say("How does the device take it?")
         self.say("  1 one .p12 file: key, certificate and CA, password-protected (Mac, iPhone, Windows, UniFi)")
         self.say("  2 .key and .pem files (servers, switches, Muse)")
+        self.say("  3 one .pem file: certificate, CA and the key encrypted with a password (Cisco wireless controllers)")
         if csr_only:
-            self.say("  3 only make the key and CSR files; nothing is sent to the router")
-            opts["3"] = "csr"
+            self.say("  4 only make the key and CSR files; nothing is sent to the router")
+            opts["4"] = "csr"
         d = next(k for k, v in opts.items() if v == default)
         fmt = opts.get(self.ask(f"Choice [{d}]: ") or d)
         if not fmt:
             self.say("Not one of the choices.", "warn")
             return None
-        if fmt != "p12":
+        if fmt not in ("p12", "pem+key"):
             return fmt, None
         try:
-            pw = self._secret("Password for the .p12 file (10+ characters): ")
+            pw = self._secret(f"Password for the {'.p12 file' if fmt == 'p12' else 'key in the .pem file'} (10+ characters): ")
             if len(pw) < 10:
                 self.say("Choose at least 10 characters. Not done.", "bad")
                 return None
@@ -449,6 +450,13 @@ class App:
             p = self.attempt(lambda: self.write(f"{r['name']}.p12", body, 0o600))
             if p:
                 self.say(f"Saved {p}: key, certificate and CA certificate.", "ok")
+        elif fmt == "pem+key":
+            ca_pem = (self.svc.store.scan(r["ca"]) or {}).get("ca_pem") or ""
+            body = r["cert"] + ca_pem + C.key_pem_encrypted(key, pw).decode()
+            p = self.attempt(lambda: self.write(f"{r['name']}-with-key.pem", body, 0o600))
+            if p:
+                self.say(f"Saved {p}: certificate, CA certificate and the key, encrypted with your password.\n"
+                         "On the device, give the same password as the certificate (or key) password.", "ok")
         else:
             p = self.attempt(lambda: self.write(f"{r['name']}.key", C.key_pem(key), 0o600))
             if p:

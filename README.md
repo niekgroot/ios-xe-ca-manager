@@ -88,9 +88,12 @@ go in the certificate's alternative names, where clients look for them.
 instead, as `ipaddress=`/`unstructuredAddress`, which most clients ignore.)
 
 The subject is the device name plus the C, ST, O and OU of the CA's own
-certificate (or `--subject C=US,ST=CA,O=Example,OU=IT`). You then choose how the device takes it: one
-password-protected `.p12` file (Mac, iPhone, Windows, UniFi), a `.key` and a
-`.pem` file (servers, switches), or only the key and CSR files, sending
+certificate (or `--subject C=US,ST=CA,O=Example,OU=IT`). You then choose how the device takes it:
+one password-protected `.p12` file (Mac, iPhone, Windows, UniFi); a `.key`
+and a `.pem` file (servers, switches); one `.pem` file with the certificate,
+the CA and the key encrypted with a password (Cisco wireless controllers
+running AireOS or Mobility Express, which want everything in one file and the
+password as the certificate password); or only the key and CSR files, sending
 nothing to the router.
 
 **The app never stores a private key.** It writes the key to a file once, for

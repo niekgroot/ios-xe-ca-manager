@@ -174,6 +174,13 @@ def key_pem(key):
     return key.private_bytes(serialization.Encoding.PEM, fmt, serialization.NoEncryption())
 
 
+def key_pem_encrypted(key, password):
+    """PEM encrypted with a password, in the traditional format ('Proc-Type: 4,ENCRYPTED'), which old
+    OpenSSL releases (and so Cisco wireless controllers running AireOS) can decrypt."""
+    return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                             serialization.BestAvailableEncryption(password.encode()))
+
+
 def bundle(name, key, cert, cas, password):
     return pkcs12.serialize_key_and_certificates(name.encode(), key, cert, cas or None,
                                                  serialization.BestAvailableEncryption(password.encode()))
