@@ -51,14 +51,22 @@ certificates, newest serial first. Type a serial to see a certificate and act
 on it (serials have at least two digits: `06`, `2E`), or `r1` for a
 request (approve, reject). Other commands are single letters: `s` scan, `n`
 new certificate request, `e` enroll an IOS device, `c` save the CA
-certificate, `l` activity log, `/text` filter, `h` help, `q` quit.
+certificate, `w` files written for devices, `l` activity log, `/text`
+filter, `h` help, `q` quit.
 
 On a certificate: `f` save files, `n` renew with a new key, `s` renew with the
 same key, `x` remove the stored certificate (the CSR is kept), `v` revoke (you
 type the serial number to confirm), `d` dismiss.
 
-Files are saved in the current directory and never overwrite an existing one;
-key and `.p12` files are created readable only by you.
+Files for devices are saved in the current folder, or in `--out DIR`, and never
+overwrite an existing one. Keep them out of synced folders (iCloud, Dropbox):
+a synced key file is uploaded, and a deleted one may linger in the service's
+recently-deleted folder. Key and `.p12` files are created readable only by you. `w` lists the files
+written for devices that are still on disk and deletes the ones holding a
+private key, or all of them. A deleted key cannot be recovered: if a device
+needs its key or certificate again later, make a new one (`n` on its
+certificate renews it with a new key). Certificate files can be saved again
+with `f` while the certificate is stored.
 
 Single-step commands follow the address, for scripts and cron:
 `iosca 192.0.2.1 scan`, `issue CSR_FILE`, `grant`/`reject REQUEST FINGERPRINT`,
@@ -91,9 +99,9 @@ The subject is the device name plus the C, ST, O and OU of the CA's own
 certificate (or `--subject C=US,ST=CA,O=Example,OU=IT`). You then choose how the device takes it:
 one password-protected `.p12` file (Mac, iPhone, Windows, UniFi); a `.key`
 and a `.pem` file (servers, switches); one `.pem` file with the certificate,
-the CA and the key encrypted with a password (Cisco wireless controllers
-running AireOS or Mobility Express, which want everything in one file and the
-password as the certificate password); or only the key and CSR files, sending
+the CA and the key, encrypted with a password unless you leave it empty
+(Cisco wireless controllers running AireOS or Mobility Express want
+everything in one file and the password as the certificate password); or only the key and CSR files, sending
 nothing to the router.
 
 **The app never stores a private key.** It writes the key to a file once, for

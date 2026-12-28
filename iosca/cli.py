@@ -46,6 +46,8 @@ def parser():
     o = ap.add_argument_group("files")
     o.add_argument("--data", dest="data_dir", help="program data folder (default: data/ in the app folder)")
     o.add_argument("--logs", dest="log_dir", help="SSH transcripts folder (default: logs/ in the app folder)")
+    o.add_argument("--out", metavar="DIR", default=".",
+                   help="folder for the key and certificate files written for devices (default: the current folder)")
     ap.add_argument("command", nargs="?", help=argparse.SUPPRESS)
     ap.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     ap.add_argument("--reason", default="", help=argparse.SUPPRESS)
@@ -60,9 +62,12 @@ def main(argv=None):
     by = f"cli:{getpass.getuser()}"
     try:
         from .interactive import App
+        out = Path(a.out).expanduser()
+        if not out.is_dir():
+            raise WorkflowError(f"--out {a.out}: no such folder")
         if a.demo:
             from .demo import demo_service
-            return App(demo_service(echo=None if a.quiet else echo), "demo", demo=True).run()
+            return App(demo_service(echo=None if a.quiet else echo), "demo", outdir=out, demo=True).run()
         if not a.host:
             ap.print_usage(sys.stderr)
             print("iosca: give the router's address, or --demo", file=sys.stderr)
@@ -71,7 +76,7 @@ def main(argv=None):
                    a.known_hosts, a.server, a.warn_days, a.ignore_expired_days, a.subject, a.enroll_url)
         svc = Service(cfg, echo=None if a.quiet else echo)
         if a.command is None:
-            return App(svc, by).run()
+            return App(svc, by, outdir=out).run()
         return run(svc, next(iter(cfg.cas)), a, by)
     except (*ERRORS, OSError) as e:
         print(clean(f"error: {e}"), file=sys.stderr)

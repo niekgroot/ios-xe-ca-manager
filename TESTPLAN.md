@@ -2,7 +2,7 @@
 
 ## Where things stand
 
-`python -m pytest` runs 55 tests, all offline: against the simulator in
+`python -m pytest` runs 58 tests, all offline: against the simulator in
 `iosca/sim.py`, and against anonymised output from a real router in
 `tests/captures/`. Coverage is about 87%:
 

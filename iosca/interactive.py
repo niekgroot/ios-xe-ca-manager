@@ -5,6 +5,7 @@ history. Text that came from outside (subjects from CSRs or the router, router
 messages) is cleaned of control characters before it reaches the terminal.
 """
 import getpass
+import glob
 import os
 import re
 import sys
@@ -29,6 +30,20 @@ def clean(text):
     return CONTROL.sub("?", str(text))
 
 
+SECRET = {"key": "private key", "p12": ".p12 with key", "pem+key": ".pem with key"}
+LABELS = {**SECRET, "cert": "certificate", "csr": "CSR", "ca": "CA certificate", None: "file"}
+
+
+def file_kind(filename):
+    """What a file the app writes holds, from its name (write() may add -1, -2... before the extension)."""
+    n = filename.lower()
+    for kind, pattern in (("key", r"\.key"), ("p12", r"\.p12"), ("pem+key", r"-with-key(-\d+)?\.pem"),
+                          ("csr", r"\.csr"), ("ca", r"-ca(-\d+)?\.pem"), ("cert", r"\.pem")):
+        if re.search(pattern + "$", n):
+            return kind
+    return None
+
+
 COLOURS = {"valid": "32", "ok": "32", "expiring": "33", "warn": "33", "expired": "31", "bad": "31", "dim": "2"}
 
 
@@ -46,6 +61,7 @@ class App:
                       and (sys.platform != "win32" or "WT_SESSION" in os.environ))
         self.colour = colour
         self.demo, self.certs, self.shown, self.pending, self.filter = demo, [], [], [], ""
+        self.current = None              # the CA in use, so files written for it can be listed later
 
     # ---- input and output
     def say(self, text="", style=None):
@@ -105,6 +121,7 @@ class App:
         return data.get("hostname") or self.svc.ca(name).host
 
     def ca_loop(self, name):
+        self.current = name
         self.overview(name)
         while True:
             try:
@@ -138,6 +155,8 @@ class App:
                     self.revocation_list(name)
                 elif a == "l":
                     self.log(name)
+                elif a == "w":
+                    self.files(name)
                 elif a.startswith("/"):
                     self.filter = a[1:].strip()
                     self.overview(name)
@@ -157,6 +176,7 @@ class App:
                  "  r<number> a waiting request (pending): approve or reject\n"
                  "  s scan the CA       n new certificate request: the device's CSR, or a key made here\n"
                  "  e enroll an IOS device   c save the CA certificate   r router's revocation list\n"
+                 "  w files written for devices (keys, bundles, certificates): list and delete\n"
                  "  l activity log      /text show only matching certificates (/ alone: all)\n"
                  "  t or Enter: show the list again   q quit")
 
@@ -310,6 +330,8 @@ class App:
                 continue
             with os.fdopen(fd, "wb") as f:
                 f.write(body if isinstance(body, bytes) else body.encode())
+            if self.current:             # remember where it went (not what is in it), for w
+                self.svc.store.wrote(self.current, path.resolve(), file_kind(path.name))
             return path
         raise OSError(f"too many files called {stem} already")
 
@@ -427,7 +449,13 @@ class App:
         if fmt not in ("p12", "pem+key"):
             return fmt, None
         try:
-            pw = self._secret(f"Password for the {'.p12 file' if fmt == 'p12' else 'key in the .pem file'} (10+ characters): ")
+            if fmt == "pem+key":
+                pw = self._secret("Password for the key in the .pem file (10+ characters, Enter for none): ")
+                if not pw:
+                    self.say("No password: the key will not be encrypted, so anyone who gets the file can use it.", "warn")
+                    return fmt, None
+            else:
+                pw = self._secret("Password for the .p12 file (10+ characters): ")
             if len(pw) < 10:
                 self.say("Choose at least 10 characters. Not done.", "bad")
                 return None
@@ -452,11 +480,13 @@ class App:
                 self.say(f"Saved {p}: key, certificate and CA certificate.", "ok")
         elif fmt == "pem+key":
             ca_pem = (self.svc.store.scan(r["ca"]) or {}).get("ca_pem") or ""
-            body = r["cert"] + ca_pem + C.key_pem_encrypted(key, pw).decode()
+            body = r["cert"] + ca_pem + (C.key_pem_encrypted(key, pw) if pw else C.key_pem(key)).decode()
             p = self.attempt(lambda: self.write(f"{r['name']}-with-key.pem", body, 0o600))
-            if p:
+            if p and pw:
                 self.say(f"Saved {p}: certificate, CA certificate and the key, encrypted with your password.\n"
                          "On the device, give the same password as the certificate (or key) password.", "ok")
+            elif p:
+                self.say(f"Saved {p}: certificate, CA certificate and the key (not encrypted; only you can read it).", "ok")
         else:
             p = self.attempt(lambda: self.write(f"{r['name']}.key", C.key_pem(key), 0o600))
             if p:
@@ -507,6 +537,45 @@ class App:
     def revocation_list(self, name):
         crl = self.svc.view(name)["crl"]
         self.say(crl or "No revocation list read. Scan the CA first.")
+
+    def files(self, name):
+        """Files written for devices that are still on disk: the ones the app noted, and older
+        ones named after a certificate in the output folder."""
+        found = {}
+        for x in self.svc.store.written(name):
+            if Path(x["path"]).is_file():
+                found[Path(x["path"])] = x["kind"]
+        for r in self.svc.store.records(name):
+            stem = re.sub(r"[^A-Za-z0-9._-]", "_", r["name"])
+            for p in self.outdir.glob(glob.escape(stem) + "*"):
+                if p.is_file() and re.fullmatch(re.escape(stem) + r"(-chain|-with-key)?(-\d+)?\.(key|p12|pem|csr)", p.name):
+                    found.setdefault(p.resolve(), file_kind(p.name))
+        if not found:
+            self.say(f"No files written for devices are on disk (those the app noted, or named after a "
+                     f"certificate in {self.outdir.resolve()}).")
+            return
+        files = sorted(found.items(), key=lambda kv: (kv[1] not in SECRET, str(kv[0])))
+        secret = [p for p, k in files if k in SECRET]
+        self.say("\nFiles written for devices, still on disk:")
+        for p, k in files:
+            self.say(f"  {LABELS.get(k, k):<14} {p}", "warn" if k in SECRET else None)
+        acts = ([f"k delete the {len(secret)} holding a private key"] if secret else []) + [f"a delete all {len(files)}"]
+        a = self.ask(f"{' · '.join(acts)} · Enter to go back: ")
+        doomed = secret if a == "k" and secret else [p for p, _ in files] if a == "a" else None
+        if not doomed:
+            if a:
+                self.say("Not one of the choices.", "warn")
+            return
+        self.say("A deleted key cannot be recovered. If a device needs its key or certificate again later, make a\n"
+                 "new one instead (n on its certificate renews it with a new key). Certificate files without a key\n"
+                 "can be saved again with f while the certificate is stored.", "warn")
+        if not self.yes(f"Delete {len(doomed)} file(s)?"):
+            return
+        gone = [p for p in doomed if self.attempt(lambda p=p: os.remove(p))]
+        self.svc.store.unwrote(name, gone)
+        self.svc.store.log(self.by, name, f"deleted {len(gone)} file(s) written for devices: "
+                                          + ", ".join(p.name for p in gone))
+        self.say(f"Deleted {len(gone)} file(s).", "ok")
 
     def log(self, name):
         rows = self.svc.store.activity(name, 25)

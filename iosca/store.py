@@ -154,6 +154,18 @@ class Store:
         self._write(ca, "scan.json", s)
 
     # ---- activity log
+    # ---- files written for devices: their paths only, never their contents
+    def written(self, ca):
+        return self._read(ca, "written.json", [])
+
+    def wrote(self, ca, path, kind):
+        w = [x for x in self.written(ca) if x["path"] != str(path)]
+        self._write(ca, "written.json", w + [{"path": str(path), "kind": kind, "at": now()}])
+
+    def unwrote(self, ca, paths):
+        gone = {str(p) for p in paths}
+        self._write(ca, "written.json", [x for x in self.written(ca) if x["path"] not in gone])
+
     def log(self, by, ca, message):
         line = "\t".join(x.replace("\t", " ").replace("\n", " ") for x in (now(), by, message))
         with open(self._dir(ca) / "activity.log", "a", encoding="utf-8", newline="\n") as f:

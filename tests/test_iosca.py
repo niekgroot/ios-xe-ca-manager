@@ -651,6 +651,7 @@ def test_cli_forget(s, tmp_path):
     assert all(r["cert"] is None and r["csr"] for r in s.store.records(N))
     assert main([N, *where, "forget"]) == 2                              # nothing given
     assert main([]) == 2 and main(["bad host!"]) == 2 and main([N, *where, "nonsense"]) == 2
+    assert main([N, *where, "--out", str(tmp_path / "missing"), "expiring"]) == 2      # checked before connecting
 
 
 def test_cli_expiring_reports_a_stale_crl(capsys):
@@ -683,6 +684,38 @@ def test_interactive_new_key_one_pem_with_encrypted_key(s, tmp_path):
     key = load_pem_private_key(body[body.index("-----BEGIN RSA"):].encode(), b"long-enough-pw")
     cert = x509.load_pem_x509_certificate(body.encode())
     assert cert.public_key() == key.public_key() and no_private_key_stored(s)
+    # the password is optional: Enter for none gives the same file with a plain key
+    out = drive(s, ["n", "2", "ap.example.net", "", "", "3", "q"], tmp_path, [""])
+    assert "will not be encrypted" in out and "not encrypted; only you can read it" in out
+    body = (tmp_path / "ap.example.net-with-key.pem").read_text()
+    assert "ENCRYPTED" not in body and body.count("-----BEGIN CERTIFICATE-----") == 2
+    assert load_pem_private_key(body[body.index("-----BEGIN RSA"):].encode(), None)
+
+
+def test_out_folder_for_device_files(tmp_path, monkeypatch):
+    from iosca import cli, interactive
+    seen = {}
+    monkeypatch.setattr(interactive.App, "run", lambda self: seen.setdefault("out", self.outdir) and 0)
+    assert cli.main(["--demo", "-q", "--out", str(tmp_path)]) == 0 and seen["out"] == tmp_path
+    seen.clear()
+    assert cli.main(["--demo", "-q"]) == 0 and seen["out"] == Path(".")
+
+
+def test_delete_files_written_for_devices(s, tmp_path):
+    drive(s, ["n", "2", "cam.example.net", "", "", "", "q"], tmp_path)                 # .key + .pem
+    drive(s, ["n", "2", "ap.example.net", "", "", "3", "q"], tmp_path, [""])           # -with-key.pem
+    old = tmp_path / "cam.example.net-chain.pem"                                        # from before the list
+    old.write_text("x")
+    out = drive(s, ["w", "k", "y", "q"], tmp_path)
+    assert "cannot be recovered" in out and "Deleted 2 file(s)" in out
+    assert not (tmp_path / "cam.example.net.key").exists() and not (tmp_path / "ap.example.net-with-key.pem").exists()
+    assert (tmp_path / "cam.example.net.pem").exists() and old.exists()                 # no key in these
+    out = drive(s, ["w", "a", "n", "q"], tmp_path)                                      # answered no: kept
+    assert old.exists() and "cam.example.net-chain.pem" in out
+    drive(s, ["w", "a", "y", "q"], tmp_path)
+    assert not old.exists() and not (tmp_path / "cam.example.net.pem").exists()
+    assert "No files written for devices" in drive(s, ["w", "q"], tmp_path)
+    assert any("deleted 2 file(s)" in r["message"] for r in s.store.activity(N, 20))
 
 
 def test_interactive_new_key_https_files(s, tmp_path):
