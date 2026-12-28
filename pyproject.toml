@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "iosca"
+version = "0.1.0"
+description = "Manage certificates issued by a Cisco IOS-XE certificate server"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["cryptography>=42", "paramiko>=3.4"]
+
+[project.scripts]
+iosca = "iosca.cli:main"
+
+[tool.setuptools]
+packages = ["iosca"]

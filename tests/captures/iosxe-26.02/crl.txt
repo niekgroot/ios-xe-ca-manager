@@ -1,0 +1,56 @@
+
+
+Certificate Revocation List:
+    Issuer: cn=ca-rtr.example.net,ou=IT,o=Example,c=ZZ,st=ST
+    This Update: 01:35:10 AEST Dec 23 2026
+    Next Update: 07:35:10 AEST Dec 23 2026
+    Number of CRL entries: 24
+    CRL size: 905 bytes
+    Serial Number (hex): 02
+    Revocation Date: 10:41:20 AEST Oct 12 2024
+    Serial Number (hex): 03
+    Revocation Date: 22:53:27 AEST Oct 12 2024
+    Serial Number (hex): 04
+    Revocation Date: 22:53:28 AEST Oct 12 2024
+    Serial Number (hex): 05
+    Revocation Date: 22:53:29 AEST Oct 12 2024
+    Serial Number (hex): 06
+    Revocation Date: 23:06:35 AEST Oct 12 2024
+    Serial Number (hex): 0B
+    Revocation Date: 11:53:27 AEST Oct 18 2024
+    Serial Number (hex): 0C
+    Revocation Date: 11:53:32 AEST Oct 18 2024
+    Serial Number (hex): 0E
+    Revocation Date: 12:45:55 AEST Oct 18 2024
+    Serial Number (hex): 0D
+    Revocation Date: 12:45:57 AEST Oct 18 2024
+    Serial Number (hex): 10
+    Revocation Date: 14:35:58 AEST Oct 23 2024
+    Serial Number (hex): 11
+    Revocation Date: 00:24:50 AEST Oct 24 2024
+    Serial Number (hex): 12
+    Revocation Date: 00:31:41 AEST Oct 24 2024
+    Serial Number (hex): 07
+    Revocation Date: 03:00:32 AEST Oct 27 2024
+    Serial Number (hex): 19
+    Revocation Date: 11:14:42 AEST Oct 28 2024
+    Serial Number (hex): 1E
+    Revocation Date: 12:22:30 AEST Nov 23 2024
+    Serial Number (hex): 21
+    Revocation Date: 01:29:53 AEST Jan 9 2025
+    Serial Number (hex): 20
+    Revocation Date: 02:16:54 AEST Jan 9 2025
+    Serial Number (hex): 22
+    Revocation Date: 03:10:16 AEST Jan 25 2025
+    Serial Number (hex): 24
+    Revocation Date: 01:30:35 AEST Feb 3 2025
+    Serial Number (hex): 25
+    Revocation Date: 04:37:40 AEST Feb 3 2025
+    Serial Number (hex): 26
+    Revocation Date: 10:33:22 AEST Feb 3 2025
+    Serial Number (hex): 27
+    Revocation Date: 10:36:37 AEST Feb 3 2025
+    Serial Number (hex): 28
+    Revocation Date: 10:40:54 AEST Feb 3 2025
+    Serial Number (hex): 29
+    Revocation Date: 10:44:01 AEST Feb 3 2025

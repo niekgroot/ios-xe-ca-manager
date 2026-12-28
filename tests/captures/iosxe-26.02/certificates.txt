@@ -1,0 +1,50 @@
+
+
+Serial  Issued date                  Expire date                   Subject Name
+1       241012155124Z                291011155124Z                 cn=ca-rtr.example.net ou=IT o=Example c=ZZ st=ST
+2       241012174319Z                261012174319Z                 cn=192.0.2.88 ou=IT o=Example st=ST c=ZZ
+3       241012213251Z                261012213251Z                 cn=192.0.2.88 ou=IT o=Example st=ST c=ZZ
+4       241012222134Z                261012222134Z                 cn=192.0.2.74 ou=IT o=Example st=ST c=ZZ
+5       241013084216Z                261013084216Z                 cn=player-a1.example.net ou=IT o=Example st=ST c=ZZ
+6       241013085355Z                261013085355Z                 cn=player-a1.example.net ou=IT o=Example st=ST c=ZZ
+7       241013090702Z                261013090702Z                 cn=player.example.net ou=IT o=Example st=ST c=ZZ
+8       241013091321Z                261013091321Z                 cn=hub.example.net ou=IT o=Example st=ST c=ZZ
+9       241013125038Z                261013125038Z                 cn=controller.example.net ou=IT o=Example st=ST c=ZZ
+A       241014211457Z                261014211457Z                 cn=switch-1.example.net ou=IT o=Example st=ST c=ZZ
+B       241018211651Z                261018211651Z                 cn=switch-2.example.net ou=IT o=Example st=ST c=ZZ
+C       241018213514Z                261018213514Z                 cn=switch-2.example.net ou=IT o=Example st=ST c=ZZ
+D       241018215439Z                261018215439Z                 cn=switch-2.example.net ou=IT o=Example st=ST c=ZZ
+E       241018224310Z                261018224310Z                 ou=IT o=Example cn=192.0.2.4 l=  st=ST c=ZZ
+F       241018225529Z                261018225529Z                 cn=switch-2.example.net ou=IT o=Example st=ST c=ZZ
+10      241024002705Z                261024002705Z                 cn=switch-2.example.net ou=IT o=Example st=ST c=ZZ
+11      241024003700Z                261024003700Z                 cn=192.0.2.122 ou=IT o=Example st=ST c=ZZ
+12      241024102644Z                261024102644Z                 cn=sensor-1.example.net ou=IT o=Example st=ST c=ZZ
+13      241024102816Z                261024102816Z                 cn=sensor-2.example.net ou=IT o=Example st=ST c=ZZ
+14      241024103205Z                261024103205Z                 cn=sensor-1.example.net ou=IT o=Example st=ST c=ZZ
+15      241027125838Z                261027125838Z                 cn=player-a1.example.net ou=IT o=Example st=ST c=ZZ
+16      241027131522Z                261027131522Z                 cn=dashboard.example.net ou=IT o=Example st=ST c=ZZ
+17      241028201550Z                261028201550Z                 cn=desktop-1.example.net ou=IT o=Example st=ST c=ZZ
+18      241028203330Z                261028203330Z                 cn=desktop-2.example.net ou=IT o=Example st=ST c=ZZ
+19      241028211105Z                261028211105Z                 cn=io_module_1.example.net ou=IT o=Example st=ST c=ZZ
+1A      241028211531Z                261028211531Z                 cn=io_module_1.example.net ou=IT o=Example st=ST c=ZZ
+1B      241031213820Z                261031213820Z                 cn=sensor-3.example.net ou=IT o=Example st=ST c=ZZ
+1C      241031222409Z                251031222409Z                 cn=laptop-1.example.net ou=IT o=Example st=ST c=ZZ
+1D      241119193941Z                251119193941Z                 cn=sensor-4.example.net ou=IT o=Example st=ST c=ZZ
+1E      241123221924Z                251123221924Z                 hostname=vpn.example.com cn=vpn.example.com ou=IT o=Example c=ZZ st=ST
+1F      241123232111Z                251123232111Z                 cn=laptop-1.example.net ou=IT o=Example st=ST c=ZZ
+20      250109112114Z                260109112114Z                 cn=ca-rtr.example.net ou=IT o=Example st=ST c=ZZ
+21      250109112541Z                260109112541Z                 ipaddress=192.0.2.1+hostname=ca-rtr.example.net cn=ca-rtr.example.net ou=IT o=Example c=ZZ st=ST
+22      250125124304Z                260125124304Z                 ipaddress=203.0.113.10+hostname=vpn.example.com cn=vpn.example.com ou=IT o=Example c=ZZ st=ST
+23      250125132247Z                260125132247Z                 ipaddress=203.0.113.10+hostname=vpn.example.com cn=vpn.example.com ou=IT o=Example c=ZZ st=ST
+24      250203112834Z                260203112834Z                 hostname=ca-rtr.example.net cn=laptop-1.example.net
+25      250203113147Z                260203113147Z                 hostname=ca-rtr.example.net cn=laptop-1.example.net
+26      250203203211Z                260203203211Z                 cn=phone-1.example.net ou=IT o=Example st=ST c=ZZ
+27      250203203424Z                260203203424Z                 cn=phone-1.example.net ou=IT o=Example st=ST c=ZZ
+28      250203203855Z                260203203855Z                 cn=phone-1.example.net ou=IT o=Example st=ST c=ZZ
+29      250203204209Z                260203204209Z                 cn=phone-1.example.net ou=IT o=Example st=ST c=ZZ
+2A      250203204454Z                260203204454Z                 cn=phone-1.example.net ou=IT o=Example st=ST c=ZZ
+2B      250613172805Z                260613172805Z                 cn=sensor-5.example.net ou=IT o=Example st=ST c=ZZ
+2C      251013112311Z                261013112311Z                 cn=test-1.example.net ou=IT o=Example st=ST c=ZZ
+2D      251215215033Z                261215215033Z                 cn=laptop-1.example.net ou=IT o=Example st=ST c=ZZ
+2E      260208161137Z                270208161137Z                 ipaddress=203.0.113.20+hostname=vpn.example.com cn=vpn.example.com ou=IT o=Example c=ZZ st=ST
+2F      260214123911Z                270214123911Z                 cn=phone-1.example.net ou=IT o=Example st=ST c=ZZ

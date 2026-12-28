@@ -1,0 +1,15 @@
+
+
+
+Certificate Server pki-server-ca:
+    Status: enabled
+    State: enabled
+    Server's configuration is locked  (enter "shut" to unlock it)
+    Issuer name: CN=ca-rtr.example.net,OU=IT,O=Example,C=ZZ,ST=ST
+    CA cert fingerprint: 0123ABCD 4567EF01 89ABCDEF 01234567 
+    Granting mode is: manual
+    Last certificate issued serial number (hex): 2F
+    CA certificate expiration timer: 15:51:24 AEST Oct 11 2029
+    CRL NextUpdate timer: 07:35:10 AEST Dec 23 2026
+    Current primary storage dir: bootflash:/ca/
+    Database Level: Complete - all issued certs written as <serialnum>.cer

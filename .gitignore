@@ -1,0 +1,24 @@
+# Program data (CSRs, certificates, activity log) and SSH session transcripts.
+data/
+logs/
+
+# Files the app saves into the folder it runs in: never commit them.
+*.p12
+*.pem
+*.csr
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# macOS / iCloud
+.DS_Store
+*.icloud
+*.egg-info/
+build/

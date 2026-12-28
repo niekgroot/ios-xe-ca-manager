@@ -1,0 +1,181 @@
+# iosca: manage certificates issued by a Cisco IOS-XE CA
+
+An interactive terminal app and command line for an ISR running the IOS-XE
+certificate server (`crypto pki server`). The router stays the CA and holds the
+CA key. The app drives it over SSH. Nothing listens on the network: it runs
+only while you use it, with your own SSH key.
+
+> **Partly tested on a real router** (IOS-XE 26.02.1 on an ISR): scanning,
+> and issuing from a CSR with manual approval. Revoking, one-time passwords
+> and SCEP enrollment have only been run against the simulator in
+> `iosca/sim.py`; see [TESTPLAN.md](TESTPLAN.md).
+
+## Try it without a router
+
+    python3 -m venv .venv && . .venv/bin/activate      # Python 3.10+; Windows: py -m venv .venv, .venv\Scripts\activate
+    pip install -e .                                   # installs the iosca command
+    iosca --demo                                       # the interactive app on a simulated CA
+
+## Connect it to your router
+
+1. The router needs `ip ssh version 2`, NTP, a certificate server
+   (`crypto pki server`), and a user that lands in privilege 15 (or give
+   `--enable-env`).
+2. Record its SSH host key and compare it with the router's own:
+   `ssh-keyscan 192.0.2.1 >> ~/.ssh/known_hosts`
+3. `iosca 192.0.2.1 scan`. This only reads. (It enters config mode to print
+   the CA's public certificate, but sets nothing.)
+4. `iosca 192.0.2.1` starts the interactive app.
+
+There is no config file: give the router's address, and the rest is read from
+the router or has a default. It logs in the way `ssh` would: as you, with
+ssh-agent or your `~/.ssh/id_*` key, trusting only host keys in
+`~/.ssh/known_hosts`. It finds the certificate server in the router's running
+config, and names new keys after the CA's own certificate. `iosca -h` lists
+the options for when yours differs (`--user`, `--key`, `--password-env`,
+`--server`, `--warn-days`, `--subject`, `--data`, ...). A shell alias saves
+typing the address: `alias iosca='iosca 192.0.2.1'`.
+
+## Using the interactive app
+
+It starts by reading the router, so what it shows is the CA's current state.
+You see the SSH session as it happens (on stderr, dimmed); `-q` hides it. It is
+written to `logs/` either way.
+If the router can't be reached it says why and exits: nothing can be shown or
+changed without it. `s` reads it again during a session.
+
+It prints plain lines, so your terminal's scrollback is the history. One list
+holds everything: requests waiting for approval at the top (state `pending`,
+shown as `r1`, `r2`... after the router's request number), then the
+certificates, newest serial first. Type a serial to see a certificate and act
+on it (serials have at least two digits: `06`, `2E`), or `r1` for a
+request (approve, reject). Other commands are single letters: `s` scan, `n`
+new certificate request, `e` enroll an IOS device, `c` save the CA
+certificate, `l` activity log, `/text` filter, `h` help, `q` quit.
+
+On a certificate: `f` save files, `n` renew with a new key, `s` renew with the
+same key, `x` remove the stored certificate (the CSR is kept), `v` revoke (you
+type the serial number to confirm), `d` dismiss.
+
+Files are saved in the current directory and never overwrite an existing one;
+key and `.p12` files are created readable only by you.
+
+Single-step commands follow the address, for scripts and cron:
+`iosca 192.0.2.1 scan`, `issue CSR_FILE`, `grant`/`reject REQUEST FINGERPRINT`,
+`revoke SERIAL --reason ...`, `dismiss SERIAL --note ...`, `undismiss SERIAL`,
+`forget SERIAL... | --all`, `expiring`. See `iosca -h`.
+
+## New certificate requests
+
+`n` asks where the request comes from:
+
+1. **The device made a CSR** (best: the key never leaves the device). Paste it,
+   with or without the BEGIN/END lines (IOS prints it without them), or give
+   the path to its file.
+2. **HTTPS / general use** or 3. **VPN client**: the app makes the key and CSR
+   here, for devices that need a key installed with the certificate.
+
+The two profiles:
+
+| Profile | Names in the certificate | Key usage asked for |
+|---|---|---|
+| HTTPS / general use | the device name, more DNS names, IP addresses | server and client authentication |
+| VPN client | the device name, more DNS names, IP addresses | client authentication |
+
+The device name is its DNS name, or its IP address if it has none. IP addresses
+go in the certificate's alternative names, where clients look for them.
+(Certificates a router enrolls for itself carry its address in the subject
+instead, as `ipaddress=`/`unstructuredAddress`, which most clients ignore.)
+
+The subject is the device name plus the C, ST, O and OU of the CA's own
+certificate (or `--subject C=US,ST=CA,O=Example,OU=IT`). You then choose how the device takes it: one
+password-protected `.p12` file (Mac, iPhone, Windows, UniFi), a `.key` and a
+`.pem` file (servers, switches), or only the key and CSR files, sending
+nothing to the router.
+
+**The app never stores a private key.** It writes the key to a file once, for
+the device, and keeps only the CSR and certificate. Delete the key file once
+the device has it. Renewing then means a new key: `n` makes one with the same
+name and extensions as the stored CSR. For devices that keep their key and take
+a new certificate on its own (IOS trustpoints, some switches), `s` renews with
+the same key.
+
+What IOS-XE 26.02 does with a CSR: it copies the alternative names and key
+usage, drops certificate policies, and puts server and client authentication
+on every certificate whatever the CSR asks for.
+
+## Getting certificates to devices
+
+| Device | How | Renewal |
+|---|---|---|
+| Cisco IOS / IOS-XE | "Enroll an IOS device" gives commands to paste. The device enrolls over SCEP; you approve the request. | By itself at 80% of lifetime. With manual granting, each renewal waits for approval too. |
+| Anything that makes a CSR | `n`, then 1: paste the CSR, get the certificate. | `s` re-signs the same CSR (same key), or paste a new one. |
+| Anything that needs a key installed | `n`, then 2 or 3: the app makes the key and gives you a `.p12`, or `.key` + `.pem`. | `n`: a new key with the same names. |
+
+`iosca 192.0.2.1 expiring` reads the router and lists what needs renewal,
+and says so if the router's revocation list is out of date (devices that check
+it may then refuse every certificate from the CA). Run it daily from cron with
+`-q`: exit code 1 means something is due, 2 means the router could not be read.
+
+"Needs renewal" means expiring within `--warn-days`, or expired less than
+`--ignore-expired-days` ago (both 30 by default), so long-gone devices stop
+being reported. For a device you will not renew, dismiss its certificate: pick
+it in the interactive app, or `iosca 192.0.2.1 dismiss SERIAL --note "retired"`.
+This only changes what the app reports, nothing on the router, and is undone
+with `undismiss`.
+
+## Things to know
+
+- **The router signs requests as they are.** The app refuses CSRs that are
+  damaged, use weak keys or ask for CA rights. SCEP requests go straight to the
+  router and skip those checks, so check the fingerprint before approving.
+- **Alternative names (SANs)** depend on the router copying them from the CSR.
+  IOS-XE 26.02 does; the app compares each certificate with its CSR and warns
+  you if names were dropped.
+- **RSA keys** are the safe choice for CSRs. EC requests are passed on, but the
+  router may refuse them.
+- **The issued list** needs `database level names` or `complete` on the server.
+- **Revocations** are read from the router's revocation list, so ones made on
+  the router's own command line are marked too. The app warns when that list
+  is past its renewal time.
+- **Revocation takes effect** when a peer fetches a new CRL, and only on peers
+  that check one.
+- **Dates:** the router prints local time (even where it writes `Z`). Each
+  scan works out the router's UTC offset from its clock and converts. With
+  daylight saving, dates from the other half of the year are an hour off. If
+  the clock is more than 2 minutes off, no conversion is made and the app
+  says so.
+- **Back up the CA** (key, `.ser` file and database). This app does not.
+- **Who did what:** the activity log records your login name (`cli:<user>`).
+  Anyone who can log in to the router with your SSH key can approve and
+  revoke, so protect the key and `data/` like the CA itself.
+- **Terminal output** is cleaned of control characters, so a subject in a
+  crafted CSR cannot send escape sequences to your terminal.
+- **Where things are kept.** `--data` (default `data/` in the app folder)
+  holds program data as plain files, one folder per router address
+  (`data/192.0.2.1/`): `certs/<id>.csr` and
+  `certs/<id>.pem` (openable with openssl), `certs.json` (who requested each
+  one, when, its serial), `dismissed.json`, `scan.json` (the last read of the
+  router), `ca.pem` and `activity.log` (who did what). No private keys or
+  passwords. It is fine to sync it (iCloud, Dropbox) as a backup and to use
+  it from another machine. `iosca forget` (or `x` on a certificate) deletes
+  stored certificates and keeps their CSRs.
+- **SSH transcripts** of every session go in `--logs` (default `logs/` in the
+  app folder).
+- **One copy at a time.** Nothing stops two copies of the app (on one
+  machine or two) from talking to the same router at once, or writing the
+  same data folder. Avoid it: commands from two sessions can interleave.
+
+## Tests
+
+    pip install pytest && python -m pytest
+
+See [TESTPLAN.md](TESTPLAN.md) for what the tests cover and how to verify
+the app against a real router.
+
+## Licence
+
+MIT; see [LICENSE](LICENSE).
+
+Not affiliated with or endorsed by Cisco Systems. Cisco and IOS-XE are
+trademarks of Cisco Systems, Inc., used here only to say what this works with.
