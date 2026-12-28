@@ -578,9 +578,6 @@ def test_profiles():
     assert list(ext(req, x509.ExtendedKeyUsage)) == [E.SERVER_AUTH, E.CLIENT_AUTH]
     ku = ext(req, x509.KeyUsage)
     assert ku.digital_signature and ku.key_encipherment and not ku.key_cert_sign
-    _, vpn = make("phone.example.net", "vpn-client", ips=["192.0.2.9"])            # both profiles take IPs
-    assert list(ext(vpn, x509.ExtendedKeyUsage)) == [E.CLIENT_AUTH]
-    assert ext(vpn, x509.SubjectAlternativeName).get_values_for_type(x509.IPAddress) == [ip_address("192.0.2.9")]
     _, byip = make("192.0.2.1", "server", ["vpn.example.net"], ["192.0.2.1", "2001:db8::1"])   # named by its IP
     san = ext(byip, x509.SubjectAlternativeName)
     assert byip.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value == "192.0.2.1"
@@ -728,10 +725,10 @@ def test_interactive_new_key_https_files(s, tmp_path):
     assert no_private_key_stored(s)
 
 
-def test_interactive_new_key_vpn_p12(s, tmp_path):
-    out = drive(s, ["n", "3", "phone.example.net", "", "", "", "q"], tmp_path, ["short", "short"])
+def test_interactive_new_key_p12(s, tmp_path):
+    out = drive(s, ["n", "2", "phone.example.net", "", "", "1", "q"], tmp_path, ["short", "short"])
     assert "10 characters" in out and not s.sim.reqs                  # refused before anything was sent
-    drive(s, ["n", "3", "phone.example.net", "", "", "", "q"], tmp_path, ["long-enough-pw"] * 2)
+    drive(s, ["n", "2", "phone.example.net", "", "", "1", "q"], tmp_path, ["long-enough-pw"] * 2)
     p12 = tmp_path / "phone.example.net.p12"
     key, cert, cas = pkcs12.load_key_and_certificates(p12.read_bytes(), b"long-enough-pw")
     assert key.public_key() == cert.public_key() and cas == [s.sim.ca]

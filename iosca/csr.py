@@ -90,15 +90,14 @@ def generate(cn, org="", names=()):
     return key, b.sign(key, hashes.SHA256())
 
 
-# What the app asks for when it makes the key. Routers may override key usage:
-# IOS-XE 26.x puts server + client authentication on every certificate.
+# What the app asks for when it makes the key. The CSR does not decide the
+# extended key usage: the certificate server's 'eku' setting does (with
+# 'eku server-auth client-auth', every certificate gets both, whatever the CSR
+# asks for). So one profile, asking for both, serves HTTPS, VPN clients and the rest.
 PROFILES = {
     "server": {"label": "HTTPS / general use",
                "eku": [ExtendedKeyUsageOID.SERVER_AUTH, ExtendedKeyUsageOID.CLIENT_AUTH],
                "ku": {"digital_signature": True, "key_encipherment": True}},
-    "vpn-client": {"label": "VPN client",
-                   "eku": [ExtendedKeyUsageOID.CLIENT_AUTH],
-                   "ku": {"digital_signature": True, "key_encipherment": True}},
 }
 SUBJECT_KEYS = {"C": NameOID.COUNTRY_NAME, "ST": NameOID.STATE_OR_PROVINCE_NAME, "L": NameOID.LOCALITY_NAME,
                 "O": NameOID.ORGANIZATION_NAME, "OU": NameOID.ORGANIZATIONAL_UNIT_NAME}

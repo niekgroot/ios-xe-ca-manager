@@ -80,15 +80,13 @@ Single-step commands follow the address, for scripts and cron:
 1. **The device made a CSR** (best: the key never leaves the device). Paste it,
    with or without the BEGIN/END lines (IOS prints it without them), or give
    the path to its file.
-2. **HTTPS / general use** or 3. **VPN client**: the app makes the key and CSR
-   here, for devices that need a key installed with the certificate.
+2. **Generate a CSR alongside a private key here**: for devices that need a
+   key installed with the certificate.
 
-The two profiles:
-
-| Profile | Names in the certificate | Key usage asked for |
-|---|---|---|
-| HTTPS / general use | the device name, more DNS names, IP addresses | server and client authentication |
-| VPN client | the device name, more DNS names, IP addresses | client authentication |
+The certificate holds the device name, any more DNS names, and IP addresses.
+The CSR asks for server and client authentication, but the CSR does not decide
+the extended key usage: the certificate server's `eku` setting does (see
+below). So one kind of request serves every use.
 
 The device name is its DNS name, or its IP address if it has none. IP addresses
 go in the certificate's alternative names, where clients look for them.
@@ -111,9 +109,12 @@ name and extensions as the stored CSR. For devices that keep their key and take
 a new certificate on its own (IOS trustpoints, some switches), `s` renews with
 the same key.
 
-What IOS-XE 26.02 does with a CSR: it copies the alternative names and key
-usage, drops certificate policies, and puts server and client authentication
-on every certificate whatever the CSR asks for.
+What the certificate server does with a CSR (seen on IOS-XE 26.02): it copies
+the alternative names and key usage, and drops certificate policies. The
+extended key usage is set by the server's configuration, not by the CSR: with
+`eku server-auth client-auth` under `crypto pki server`, every certificate gets
+server and client authentication, whatever the CSR asks for. What a server
+without `eku` does with a CSR's extended key usage has not been tested.
 
 ## Getting certificates to devices
 
@@ -121,7 +122,7 @@ on every certificate whatever the CSR asks for.
 |---|---|---|
 | Cisco IOS / IOS-XE | "Enroll an IOS device" gives commands to paste. The device enrolls over SCEP; you approve the request. | By itself at 80% of lifetime. With manual granting, each renewal waits for approval too. |
 | Anything that makes a CSR | `n`, then 1: paste the CSR, get the certificate. | `s` re-signs the same CSR (same key), or paste a new one. |
-| Anything that needs a key installed | `n`, then 2 or 3: the app makes the key and gives you a `.p12`, or `.key` + `.pem`. | `n`: a new key with the same names. |
+| Anything that needs a key installed | `n`, then 2: the app makes the key and gives you a `.p12`, a `.key` + `.pem`, or one `.pem` with the key. | `n`: a new key with the same names. |
 
 `iosca 192.0.2.1 expiring` reads the router and lists what needs renewal,
 and says so if the router's revocation list is out of date (devices that check

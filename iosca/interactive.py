@@ -357,13 +357,12 @@ class App:
     def new_request(self, name):
         self.say("\nNew certificate request:")
         self.say("  1 the device made a CSR: paste it or give its file (best: the key never leaves the device)")
-        self.say("  2 HTTPS / general use: the key is made here and written to a file for the device")
-        self.say("  3 VPN client: the key is made here and written to a file for the device")
+        self.say("  2 generate a CSR alongside a private key here")
         a = self.ask("Choice (Enter to cancel): ")
         if a == "1":
             self.issue_csr(name)
-        elif a in ("2", "3"):
-            self.new_key(name, "server" if a == "2" else "vpn-client")
+        elif a == "2":
+            self.new_key(name, "server")
         elif a:
             self.say("Not one of the choices.", "warn")
 
@@ -405,7 +404,7 @@ class App:
         except ERRORS as e:
             self.say(f"Not done: {e}", "bad")
             return
-        out = self.choose_output("p12" if profile == "vpn-client" else "pem", csr_only=True)
+        out = self.choose_output("pem", csr_only=True)
         if not out:
             return
         if out[0] == "csr":

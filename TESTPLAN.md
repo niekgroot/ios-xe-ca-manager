@@ -39,9 +39,13 @@ Ranked by how much breaks if the answer is "no".
    `241012155124Z` in local time and separates subject parts with spaces;
    the CRL lists `Serial Number (hex): 0B`. Both are now parsed.
 5. ~~Does the router copy SANs from the CSR?~~ **Answered from 18 certificates
-   it issued:** yes, DNS names and IP addresses. It also copies key usage,
-   drops certificate policies, and since 2025 puts server + client
-   authentication on every certificate whatever the CSR asks.
+   it issued:** yes, DNS names and IP addresses. It also copies key usage and
+   drops certificate policies. The extended key usage comes from the
+   server's `eku` setting, not from IOS-XE itself: certificates issued after
+   `eku server-auth client-auth` was configured all carry both, including
+   ones whose CSR asked only for client authentication; those issued before
+   carry none. Still open: what a server without `eku` does with a CSR that
+   asks for an extended key usage.
 6. **Are EC CSRs accepted?**
 7. **Prompt handling:** a long hostname in config mode (truncated prompt),
    syslog lines arriving mid-command, and banners/MOTD at login.
