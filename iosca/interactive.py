@@ -122,7 +122,9 @@ class App:
 
     def ca_loop(self, name):
         self.current = name
-        self.overview(name)
+        self.overview(name, hint=False)
+        self.say()
+        self.help()                      # the commands, once at the start; h shows them again
         while True:
             try:
                 a = self.ask(f"\n{self.label(name)}> ")
@@ -181,7 +183,7 @@ class App:
                  "  t or Enter: show the list again   q quit")
 
     # ---- the overview
-    def overview(self, name):
+    def overview(self, name, hint=True):
         v = self.svc.view(name)
         ca, s, scan = v["ca"], v["status"], v["scan"]
         read = f"read {scan['at'][:16].replace('T', ' ')} UTC" if scan and scan["data"] else "not read yet: s to scan"
@@ -225,7 +227,8 @@ class App:
         if due:
             line = " · ".join(due)
             self.say(line[0].upper() + line[1:], "warn")
-        self.say("Type a serial for a certificate, r<number> for a request, h for all commands.", "dim")
+        if hint:
+            self.say("Type a serial for a certificate, r<number> for a request, h for all commands.", "dim")
 
     def find(self, serial):
         """The certificate with this serial (hex, leading zeros ignored), from the last list read."""

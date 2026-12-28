@@ -792,6 +792,13 @@ def test_program_data_is_plain_files(s):
     assert s.store.activity(N)[0]["by"] == "mallory" and len((d / "activity.log").read_text().splitlines()) == len(s.store.activity(N, 999))
 
 
+def test_commands_are_shown_at_the_start(s, tmp_path):
+    out = drive(s, ["q"], tmp_path)
+    assert "n new certificate request" in out and "w files written for devices" in out
+    assert "h for all commands" not in out                       # the hint only after later lists
+    assert "h for all commands" in drive(s, ["t", "q"], tmp_path)
+
+
 def test_session_starts_by_reading_the_router(s, tmp_path):
     s.sim.add(generate("new-device")[1])                  # appeared on the router since the last scan
     out = drive(s, ["q"], tmp_path)
