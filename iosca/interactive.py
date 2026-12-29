@@ -394,7 +394,7 @@ class App:
 
     def new_key(self, name, profile):
         self.say("The app keeps no copy of the key.", "dim")
-        cn = self.ask("Device name: its DNS name (grafana.example.net) or IP address (Enter to cancel): ")
+        cn = self.ask("Device name: its DNS name (host.example.net) or IP address (Enter to cancel): ")
         if not cn:
             return
         dns = [n for n in re.split(r"[\s,]+", self.ask("More DNS names (optional, separated by spaces): ")) if n]
@@ -437,9 +437,9 @@ class App:
         """Ask how the device takes its key. Returns (format, password) or None."""
         opts = {"1": "p12", "2": "pem", "3": "pem+key"}
         self.say("How does the device take it?")
-        self.say("  1 one .p12 file: key, certificate and CA, password-protected (Mac, iPhone, Windows, UniFi)")
-        self.say("  2 .key and .pem files (servers, switches, Muse)")
-        self.say("  3 one .pem file: certificate, CA and the key encrypted with a password (Cisco wireless controllers)")
+        self.say("  1 one .p12 file: key, certificate and CA, password-protected")
+        self.say("  2 .key and .pem files")
+        self.say("  3 one .pem file: certificate, CA and the key, optionally encrypted with a password")
         if csr_only:
             self.say("  4 only make the key and CSR files; nothing is sent to the router")
             opts["4"] = "csr"
