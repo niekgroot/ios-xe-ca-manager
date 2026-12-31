@@ -169,10 +169,26 @@ class Channel:
                 return self.done(f"% Certificate {m[1]} not found")
             r.revoked.append(n)
             return self.done(f"% Certificate {m[1]} succesfully revoked.")
+        if m := re.fullmatch(r"more /binary flash:/pki/([0-9A-F]+)\.crt", c):
+            n = int(m[1], 16)
+            if not 1 <= n <= len(r.issued) or "minim" in r.level.lower():
+                return self.done(f"%Error opening flash:/pki/{m[1]}.crt (No such file or directory)")
+            return self.done(self.hexdump(r.issued[n - 1].public_bytes(serialization.Encoding.DER)))
         if m := re.fullmatch(re.escape(base) + r" password generate (\d+)", c):
             r.otp = "9F3C1B77A0D24E58"
             return self.done(f"% New password is {r.otp}, valid for {m[1]} minutes")
         self.done("% Invalid input detected at '^' marker.")
+
+    @staticmethod
+    def hexdump(data):
+        """As IOS 'more /binary' prints a file."""
+        lines = []
+        for off in range(0, len(data), 16):
+            chunk = data[off:off + 16].hex().upper().ljust(32, "X")
+            groups = " ".join(chunk[i:i + 8] for i in range(0, 32, 8))
+            text = "".join(chr(b) if 32 <= b < 127 else "." for b in data[off:off + 16])
+            lines.append(f"{off:08X}:  {groups}    {text}")
+        return "\n".join(lines)
 
     @staticmethod
     def fp(csr):

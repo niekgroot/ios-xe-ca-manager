@@ -3,7 +3,6 @@
     data/<ca>/certs/<id>.csr     the request, kept so the certificate can be renewed
     data/<ca>/certs/<id>.pem     the certificate (deleted by "forget"; the router keeps its own copy)
     data/<ca>/certs.json         per id: name, serial, request id, who, when, notes, expiry
-    data/<ca>/dismissed.json     per serial: certificates that will not be renewed
     data/<ca>/scan.json          the last read of the router, so lists show without connecting
     data/<ca>/ca.pem             the CA certificate
     data/<ca>/activity.log       who did what: time, who, message, tab-separated
@@ -101,20 +100,6 @@ class Store:
         """Delete the stored certificate; the CSR and the record stay."""
         (self._dir(ca) / "certs" / f"{rid}.pem").unlink(missing_ok=True)
 
-    # ---- dismissed certificates
-    def dismissed(self, ca):
-        return self._read(ca, "dismissed.json", {})
-
-    def dismiss(self, ca, serial, by, note):
-        d = self.dismissed(ca)
-        d[serial] = {"at": now(), "by": by, "note": note}
-        self._write(ca, "dismissed.json", d)
-
-    def undismiss(self, ca, serial):
-        d = self.dismissed(ca)
-        d.pop(serial, None)
-        self._write(ca, "dismissed.json", d)
-
     # ---- the last read of the router
     def scan(self, ca):
         s = self._read(ca, "scan.json", None)
@@ -154,18 +139,6 @@ class Store:
         self._write(ca, "scan.json", s)
 
     # ---- activity log
-    # ---- files written for devices: their paths only, never their contents
-    def written(self, ca):
-        return self._read(ca, "written.json", [])
-
-    def wrote(self, ca, path, kind):
-        w = [x for x in self.written(ca) if x["path"] != str(path)]
-        self._write(ca, "written.json", w + [{"path": str(path), "kind": kind, "at": now()}])
-
-    def unwrote(self, ca, paths):
-        gone = {str(p) for p in paths}
-        self._write(ca, "written.json", [x for x in self.written(ca) if x["path"] not in gone])
-
     def log(self, by, ca, message):
         line = "\t".join(x.replace("\t", " ").replace("\n", " ") for x in (now(), by, message))
         with open(self._dir(ca) / "activity.log", "a", encoding="utf-8", newline="\n") as f:

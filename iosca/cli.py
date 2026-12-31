@@ -13,8 +13,6 @@ COMMANDS = """commands (none: the interactive app):
   issue CSR_FILE               sign a CSR; the certificate and CA are written next to it
   grant|reject REQUEST FINGERPRINT
   revoke SERIAL [--reason R]   serial numbers are hex, as the router lists them
-  dismiss SERIAL [--note N]    stop reporting a certificate you will not renew
-  undismiss SERIAL
   forget SERIAL... | --all     delete stored certificates, keeping their CSRs
   expiring                     what needs renewal, and a revocation list that is out of date;
                                exit code 1 if anything does (for cron)"""
@@ -46,12 +44,13 @@ def parser():
     o = ap.add_argument_group("files")
     o.add_argument("--data", dest="data_dir", help="program data folder (default: data/ in the app folder)")
     o.add_argument("--logs", dest="log_dir", help="SSH transcripts folder (default: logs/ in the app folder)")
+    o.add_argument("--tftp-port", type=int, default=69, metavar="PORT",
+                   help="UDP port for offering files to devices over TFTP (default 69; needs the optional tftpy)")
     o.add_argument("--out", metavar="DIR", default=".",
                    help="folder for the key and certificate files written for devices (default: the current folder)")
     ap.add_argument("command", nargs="?", help=argparse.SUPPRESS)
     ap.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     ap.add_argument("--reason", default="", help=argparse.SUPPRESS)
-    ap.add_argument("--note", default="", help=argparse.SUPPRESS)
     ap.add_argument("--all", action="store_true", help=argparse.SUPPRESS)
     return ap
 
@@ -67,7 +66,8 @@ def main(argv=None):
             raise WorkflowError(f"--out {a.out}: no such folder")
         if a.demo:
             from .demo import demo_service
-            return App(demo_service(echo=None if a.quiet else echo), "demo", outdir=out, demo=True).run()
+            return App(demo_service(echo=None if a.quiet else echo), "demo", outdir=out, demo=True,
+                       tftp_port=a.tftp_port).run()
         if not a.host:
             ap.print_usage(sys.stderr)
             print("iosca: give the router's address, or --demo", file=sys.stderr)
@@ -76,7 +76,7 @@ def main(argv=None):
                    a.known_hosts, a.server, a.warn_days, a.ignore_expired_days, a.subject, a.enroll_url)
         svc = Service(cfg, echo=None if a.quiet else echo)
         if a.command is None:
-            return App(svc, by, outdir=out).run()
+            return App(svc, by, outdir=out, tftp_port=a.tftp_port).run()
         return run(svc, next(iter(cfg.cas)), a, by)
     except (*ERRORS, OSError) as e:
         print(clean(f"error: {e}"), file=sys.stderr)
@@ -95,7 +95,7 @@ def echo(text):
 
 def line(c):
     end = c["expires"].strftime("%Y-%m-%d") if c["expires"] else "?"
-    mark = "!" if c.get("attention") else "-" if c.get("dismissed") else " "
+    mark = "!" if c.get("attention") else " "
     return clean(f"{mark}{sn(c['serial']):>6}  {c['state']:18} {end:11} {c['subject']}")
 
 
@@ -121,7 +121,7 @@ def run(svc, name, a, by):
             print(clean(f"waiting: {r['id']}  {r['fingerprint']}  {r['subject']}"))
         for c in v["certs"]:
             print(line(c))
-        print(f"\n! needs renewal   - dismissed   (expired over {v['ca'].ignore_expired_days} days ago is not reported)")
+        print(f"\n! needs renewal   (expired over {v['ca'].ignore_expired_days} days ago is not reported)")
     elif cmd == "issue":
         path = Path(need(a, 1, "CSR_FILE")[0])
         r = svc.record(name, svc.issue(name, path.read_text(encoding="utf-8"), by))
@@ -133,18 +133,11 @@ def run(svc, name, a, by):
         request, fingerprint = need(a, 2, "REQUEST FINGERPRINT")
         getattr(svc, cmd)(name, int(request), fingerprint.upper(), by)
         print("done")
-    elif cmd in ("revoke", "dismiss", "undismiss"):
+    elif cmd == "revoke":
         (serial,) = need(a, 1, "SERIAL")
         svc.scan(name)                        # act on the router's current state
-        if cmd == "revoke":
-            svc.revoke(name, serial, a.reason, by)
-            print("revoked")
-        elif cmd == "dismiss":
-            svc.dismiss(name, serial, a.note, by)
-            print("dismissed: no longer reported for renewal")
-        else:
-            svc.undismiss(name, serial, by)
-            print("reported for renewal again")
+        svc.revoke(name, serial, a.reason, by)
+        print("revoked")
     elif cmd == "forget":
         serials = [r["serial"] for r in svc.store.records(name) if r["serial"] and r["cert"]] if a.all else a.args
         if not serials:

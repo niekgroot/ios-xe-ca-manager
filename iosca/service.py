@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 
 from . import csr as C
 from .config import ConfigError
@@ -130,14 +131,12 @@ class Service:
         revoked = set(data.get("revoked") or [])            # the router's revocation list
         ours = {r["serial"]: r for r in self.store.records(name) if r["serial"]}
         own = {f"{c.serial_number:X}" for c in self.ca_certs(name) if c.issuer == c.subject}
-        dismissed = self.store.dismissed(name)
         rows, live = [], {}
         known = {c["serial"] for c in data["issued"]}
         extra = [{"serial": k, "issued": None, "expires": r["expires"], "subject": f"cn={r['name']}"}
                  for k, r in ours.items() if k not in known]
         for c in data["issued"] + extra:
-            c = dict(c, expires=datetime.fromisoformat(c["expires"]) if c["expires"] else None, record=ours.get(c["serial"]),
-                     dismissed=dismissed.get(c["serial"]))
+            c = dict(c, expires=datetime.fromisoformat(c["expires"]) if c["expires"] else None, record=ours.get(c["serial"]))
             c["days"] = (c["expires"] - t).days if c["expires"] else None
             c["state"] = ("ca" if c["serial"] in own else "revoked" if c["serial"] in revoked else
                           "unreadable" if c["days"] is None else "expired" if c["expires"] <= t else
@@ -150,9 +149,9 @@ class Service:
             if c["state"] in ("expiring", "expired", "valid") and live.get(same_subject(c["subject"]), 0) > int(c["serial"], 16):
                 c["state"] = "replaced" if c["state"] != "expired" else "expired, replaced"
         for c in rows:
-            # What needs doing: expiring, or expired recently, and nobody said to let it go.
-            c["attention"] = not c["dismissed"] and (c["state"] == "expiring" or (
-                c["state"] == "expired" and (t - c["expires"]).days < ca.ignore_expired_days))
+            # What needs doing: expiring, or expired recently.
+            c["attention"] = c["state"] == "expiring" or (
+                c["state"] == "expired" and (t - c["expires"]).days < ca.ignore_expired_days)
         rows.sort(key=lambda c: int(c["serial"], 16), reverse=True)    # newest serial first
         st = data["status"] or {}
         crl_due = st["crl_next"] if st.get("crl_next") and datetime.fromisoformat(st["crl_next"]) < t else None
@@ -191,7 +190,7 @@ class Service:
         return out
 
     def attention(self, name):
-        """Certificates to renew: expiring, or expired within ignore_expired_days, and not dismissed."""
+        """Certificates to renew: expiring, or expired within ignore_expired_days."""
         return self.view(name)["attention"]
 
     def _listed(self, name, serial):
@@ -203,21 +202,27 @@ class Service:
             raise WorkflowError(f"serial {serial} is not in the last scan")
         return c
 
-    def dismiss(self, name, serial, note, by):
-        """Stop reporting a certificate that will not be renewed. Changes nothing on the router."""
+    def fetch_certificate(self, name, serial):
+        """A certificate the CA issued, read from the router's own copy, as PEM. Checked to be
+        that serial and signed by this CA. Nothing is stored: the router remains the source."""
         c = self._listed(name, serial)
-        if c["state"] in ("ca", "revoked"):
-            raise WorkflowError("only certificates that would be reported for renewal can be dismissed")
-        self.store.dismiss(name, c["serial"], by, note[:200])
-        self.store.log(by, name, f"dismissed serial {c['serial']}, {c['subject']}: will not be renewed"
-                       + (f" ({note[:200]})" if note else ""))
-
-    def undismiss(self, name, serial, by):
-        c = self._listed(name, serial)
-        if not c["dismissed"]:
-            raise WorkflowError(f"serial {c['serial']} is not dismissed")
-        self.store.undismiss(name, c["serial"])
-        self.store.log(by, name, f"reported serial {c['serial']} for renewal again, {c['subject']}")
+        status = ((self.store.scan(name) or {}).get("data") or {}).get("status") or {}
+        if "minim" in (status.get("level") or "").lower():
+            raise WorkflowError("the CA keeps no copies of issued certificates (database level minimal)")
+        with self.device(name) as d:
+            der = d.certificate(c["serial"], status.get("storage") or "")
+        try:
+            cert = x509.load_der_x509_certificate(der)
+        except ValueError as e:
+            raise WorkflowError(f"the router's copy of serial {c['serial']} could not be read: {e}")
+        if f"{cert.serial_number:X}" != c["serial"]:
+            raise WorkflowError(f"the router's file for serial {c['serial']} holds serial {cert.serial_number:X}")
+        cas = [ca for ca in self.ca_certs(name) if ca.subject == cert.issuer]
+        try:
+            cert.verify_directly_issued_by(cas[0])
+        except (IndexError, ValueError, TypeError, InvalidSignature):
+            raise WorkflowError(f"serial {c['serial']} from the router is not signed by this CA")
+        return C.pem(cert)
 
     # ---- issuing
     def issue(self, name, csr_text, by):

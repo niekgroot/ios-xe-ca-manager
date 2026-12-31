@@ -13,7 +13,7 @@ only while you use it, with your own SSH key.
 ## Try it without a router
 
     python3 -m venv .venv && . .venv/bin/activate      # Python 3.10+; Windows: py -m venv .venv, .venv\Scripts\activate
-    pip install -e .                                   # installs the iosca command
+    pip install -e ".[tftp]"                           # the iosca command, with TFTP offers (or just: pip install -e .)
     iosca --demo                                       # the interactive app on a simulated CA
 
 ## Connect it to your router
@@ -51,26 +51,51 @@ certificates, newest serial first. Type a serial to see a certificate and act
 on it (serials have at least two digits: `06`, `2E`), or `r1` for a
 request (approve, reject). Other commands are single letters: `s` scan, `n`
 new certificate request, `e` enroll an IOS device, `c` save the CA
-certificate, `w` files written for devices, `l` activity log, `/text`
+certificate, `w` files for devices, `l` activity log, `/text`
 filter, `h` help, `q` quit.
 
-On a certificate: `f` save files, `n` renew with a new key, `s` renew with the
-same key, `x` remove the stored certificate (the CSR is kept), `v` revoke (you
-type the serial number to confirm), `d` dismiss.
+On a certificate: `f` save files (the certificate followed by the CA
+certificate, for any certificate the CA issued: the app's copy if it has one,
+otherwise the router's own, which it keeps with `database level complete`),
+`n` renew with a new key, `s` renew with the same key, `x` remove the stored
+certificate (the CSR is kept), `v` revoke (you type the serial number to
+confirm), `d` delete its files in the output folder. After issuing, the app
+opens the new certificate's screen, so the same choices follow straight away.
 
 Files for devices are saved in the current folder, or in `--out DIR`, and never
 overwrite an existing one. Keep them out of synced folders (iCloud, Dropbox):
 a synced key file is uploaded, and a deleted one may linger in the service's
-recently-deleted folder. Key and `.p12` files are created readable only by you. `w` lists the files
-written for devices that are still on disk and deletes the ones holding a
-private key, or all of them. A deleted key cannot be recovered: if a device
+recently-deleted folder. Key and `.p12` files are created readable only by you. `w` lists the files for
+devices in the output folder (those named after a certificate the app knows,
+and the CA certificate; nothing else, so other files in a shared folder are
+left alone) and deletes the ones holding a private key (`k`), or all of them (`d`). A deleted key cannot be recovered: if a device
 needs its key or certificate again later, make a new one (`n` on its
 certificate renews it with a new key). Certificate files can be saved again
 with `f` while the certificate is stored.
 
+### Offering files over TFTP
+
+Many devices (wireless controllers, switches, phones) take a certificate only
+by fetching it themselves, usually over TFTP. With the optional
+[tftpy](https://github.com/msoulier/tftpy) installed (`pip install -e .[tftp]`),
+the app offers to serve the files it has just written, and `t` on a
+certificate offers its files on disk (saving the stored certificate first if
+there are none). On the CA's own row (serial `01`), `t` offers the CA
+certificate on its own, for devices that need to trust this CA. It prints `tftp://ADDRESS/FILE` for each, serves those files
+and nothing else, and stops as soon as each has been fetched, after 15
+minutes, or on Ctrl-C. Devices may ask for the file with any path in front of
+its name.
+
+TFTP has no login or encryption: while it runs, anyone who can reach your
+machine can fetch the offered files, key files included. It uses UDP port 69,
+which macOS and Windows allow and Linux reserves for root; `--tftp-port`
+picks another port for devices that let you set one. Your firewall may ask
+whether Python may accept incoming connections. Without tftpy, or without
+`iosca/tftp.py`, the app simply does not offer it.
+
 Single-step commands follow the address, for scripts and cron:
 `iosca 192.0.2.1 scan`, `issue CSR_FILE`, `grant`/`reject REQUEST FINGERPRINT`,
-`revoke SERIAL --reason ...`, `dismiss SERIAL --note ...`, `undismiss SERIAL`,
+`revoke SERIAL --reason ...`,
 `forget SERIAL... | --all`, `expiring`. See `iosca -h`.
 
 ## New certificate requests
@@ -131,10 +156,8 @@ it may then refuse every certificate from the CA). Run it daily from cron with
 
 "Needs renewal" means expiring within `--warn-days`, or expired less than
 `--ignore-expired-days` ago (both 30 by default), so long-gone devices stop
-being reported. For a device you will not renew, dismiss its certificate: pick
-it in the interactive app, or `iosca 192.0.2.1 dismiss SERIAL --note "retired"`.
-This only changes what the app reports, nothing on the router, and is undone
-with `undismiss`.
+being reported. A certificate due for renewal stays reported until it is
+renewed or revoked.
 
 ## Things to know
 
@@ -167,7 +190,7 @@ with `undismiss`.
   holds program data as plain files, one folder per router address
   (`data/192.0.2.1/`): `certs/<id>.csr` and
   `certs/<id>.pem` (openable with openssl), `certs.json` (who requested each
-  one, when, its serial), `dismissed.json`, `scan.json` (the last read of the
+  one, when, its serial), `scan.json` (the last read of the
   router), `ca.pem` and `activity.log` (who did what). No private keys or
   passwords. It is fine to sync it (iCloud, Dropbox) as a backup and to use
   it from another machine. `iosca forget` (or `x` on a certificate) deletes

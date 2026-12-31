@@ -120,6 +120,18 @@ def servers(session):
     return found
 
 
+def parse_hexdump(text):
+    """The bytes of a file, from IOS 'more /binary': each line is an offset, four groups of
+    eight hex digits and the same bytes as text; X marks the padding past the end."""
+    out = bytearray()
+    for line in text.splitlines():
+        m = re.match(r"\s*([0-9A-Fa-f]{8}):\s+((?:[0-9A-Fa-fX]{2,8} ?){1,4})", line)
+        if not m or int(m[1], 16) != len(out):
+            continue
+        out += bytes.fromhex(m[2].replace(" ", "").split("X")[0])
+    return bytes(out)
+
+
 class Server:
     def __init__(self, session, label):
         self.s, self.label = session, label
@@ -130,6 +142,18 @@ class Server:
 
     def configured(self):
         return self.label is not None and self.label in servers(self.s)
+
+    def certificate(self, serial, storage):
+        """An issued certificate (DER), from the CA's own copy: <storage><serial>.crt, which the
+        router keeps when its database level is 'complete'."""
+        if not re.fullmatch(r"[0-9A-F]{1,40}", serial) or not re.fullmatch(r"[A-Za-z0-9_-]+:[A-Za-z0-9/_.-]*", storage or ""):
+            raise DeviceError("unexpected serial number or storage location")
+        path = storage.rstrip("/") + "/" + f"{serial}.crt" if not storage.endswith(":") else f"{storage}{serial}.crt"
+        text = self.s.cmd(f"more /binary {path}", timeout=60, check=False)
+        data = parse_hexdump(text)
+        if not data:
+            raise DeviceError(f"the router has no copy of serial {serial} ({path})" + tail(text))
+        return data
 
     def snapshot(self):
         if not self.configured():

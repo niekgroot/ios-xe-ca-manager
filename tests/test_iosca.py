@@ -434,25 +434,6 @@ def test_old_expired_certificates_are_not_reported():
     assert states(s)["4"] == "expired"             # still listed, just not reported
 
 
-def test_dismiss_and_undo():
-    s = demo_service()
-    s.scan(N)
-    s.dismiss(N, "6", "device retired", "alice")
-    assert {c["serial"] for c in s.attention(N)} == {"4"} and states(s)["6"] == "expiring"
-    s.undismiss(N, "06", "bob")
-    assert {c["serial"] for c in s.attention(N)} == {"4", "6"}
-    for serial in ("1", "zz", "99"):               # the CA itself, junk, unknown
-        with pytest.raises(WorkflowError):
-            s.dismiss(N, serial, "", "alice")
-    with pytest.raises(WorkflowError, match="not dismissed"):
-        s.undismiss(N, "6", "alice")
-    log = [r["message"] for r in s.store.activity(N)][::-1]
-    assert "device retired" in log[0] and "again" in log[1]
-    assert not s.sim.sent[-1].startswith("crypto")    # nothing was sent to the router
-
-
-# ---- the interactive app, driven by scripted input
-
 def drive(s, script, outdir, passwords=()):
     """Run the app on a script of answers; a callable answer gets the app."""
     out, answers, pw, app = [], iter(script), iter(passwords), None
@@ -518,15 +499,11 @@ def test_interactive_approve_and_reject(s, tmp_path):
     assert [r["state"] for r in s.sim.reqs.values()] == ["granted", "denied"]
 
 
-def test_interactive_dismiss_and_filter(tmp_path):
+def test_interactive_filter(tmp_path):
     s = demo_service()
     s.scan(N)
-    drive(s, [at("6"), "d", "retired"], tmp_path)
-    assert {c["serial"] for c in s.attention(N)} == {"4"}
     out = drive(s, ["/kiosk", "1", "q"], tmp_path)                 # 1 is now the only match
     assert "matching 'kiosk'" in out and "old-kiosk" in out
-    drive(s, [at("6"), "u"], tmp_path)
-    assert {c["serial"] for c in s.attention(N)} == {"4", "6"}
 
 
 def test_interactive_rejects_bad_choices(s, tmp_path):
@@ -683,7 +660,7 @@ def test_interactive_new_key_one_pem_with_encrypted_key(s, tmp_path):
     assert cert.public_key() == key.public_key() and no_private_key_stored(s)
     # the password is optional: Enter for none gives the same file with a plain key
     out = drive(s, ["n", "2", "ap.example.net", "", "", "3", "q"], tmp_path, [""])
-    assert "will not be encrypted" in out and "not encrypted; only you can read it" in out
+    assert "will not be encrypted" in out and "the private key, unencrypted." in out
     body = (tmp_path / "ap.example.net-with-key.pem").read_text()
     assert "ENCRYPTED" not in body and body.count("-----BEGIN CERTIFICATE-----") == 2
     assert load_pem_private_key(body[body.index("-----BEGIN RSA"):].encode(), None)
@@ -701,23 +678,27 @@ def test_out_folder_for_device_files(tmp_path, monkeypatch):
 def test_delete_files_written_for_devices(s, tmp_path):
     drive(s, ["n", "2", "cam.example.net", "", "", "", "q"], tmp_path)                 # .key + .pem
     drive(s, ["n", "2", "ap.example.net", "", "", "3", "q"], tmp_path, [""])           # -with-key.pem
-    old = tmp_path / "cam.example.net-chain.pem"                                        # from before the list
+    old = tmp_path / "cam.example.net-chain.pem"                                        # an older name
     old.write_text("x")
+    others = [tmp_path / "holiday.pem", tmp_path / "id_server.key", tmp_path / "notes.txt"]  # not the app's
+    for f in others:
+        f.write_text("x")
     out = drive(s, ["w", "k", "y", "q"], tmp_path)
-    assert "cannot be recovered" in out and "Deleted 2 file(s)" in out
+    assert "cannot be recovered" in out and "Deleted 2 files" in out
     assert not (tmp_path / "cam.example.net.key").exists() and not (tmp_path / "ap.example.net-with-key.pem").exists()
     assert (tmp_path / "cam.example.net.pem").exists() and old.exists()                 # no key in these
-    out = drive(s, ["w", "a", "n", "q"], tmp_path)                                      # answered no: kept
+    out = drive(s, ["w", "d", "n", "q"], tmp_path)                                      # answered no: kept
     assert old.exists() and "cam.example.net-chain.pem" in out
-    drive(s, ["w", "a", "y", "q"], tmp_path)
+    drive(s, ["w", "d", "y", "q"], tmp_path)
     assert not old.exists() and not (tmp_path / "cam.example.net.pem").exists()
-    assert "No files written for devices" in drive(s, ["w", "q"], tmp_path)
-    assert any("deleted 2 file(s)" in r["message"] for r in s.store.activity(N, 20))
+    assert all(f.exists() for f in others)                                              # never listed, never deleted
+    assert "No files for devices in" in drive(s, ["w", "q"], tmp_path)
+    assert any("deleted 2 files" in r["message"] for r in s.store.activity(N, 20))
 
 
 def test_interactive_new_key_https_files(s, tmp_path):
     out = drive(s, ["n", "2", "grafana.example.net", "", "192.0.2.74", "", "q"], tmp_path)
-    assert "Issued serial 02 to grafana.example.net" in out and "kept no copy" in out
+    assert "Issued serial 02 to grafana.example.net" in out and "The .key file is the private key! Delete it once the device has it (d)." in out
     keyf = tmp_path / "grafana.example.net.key"
     assert unix_mode(keyf) in (0o600, None) and keyf.read_bytes().startswith(b"-----BEGIN RSA PRIVATE KEY")
     cert = x509.load_pem_x509_certificate((tmp_path / "grafana.example.net.pem").read_bytes())
@@ -776,12 +757,10 @@ def test_logs_stay_out_of_the_data_folder(s, tmp_path):
 
 def test_program_data_is_plain_files(s):
     cid = s.issue(N, pem(generate("rtr1.example.com")[1]), "alice")
-    s.dismiss(N, "2", "spare", "alice")
     d = s.cfg.data_dir / N
     assert (d / "certs" / f"{cid}.csr").read_text().startswith("-----BEGIN CERTIFICATE REQUEST")
     assert x509.load_pem_x509_certificate((d / "certs" / f"{cid}.pem").read_bytes()).serial_number == 2
     assert json.loads((d / "certs.json").read_text())[cid]["serial"] == "2"
-    assert "2" in json.loads((d / "dismissed.json").read_text())
     assert x509.load_pem_x509_certificate((d / "ca.pem").read_bytes()) == s.sim.ca
     assert json.loads((d / "scan.json").read_text())["data"]["status"]["status"] == "enabled"
     assert not list(d.rglob(".*.tmp"))                               # no half-written files left
@@ -791,7 +770,7 @@ def test_program_data_is_plain_files(s):
 
 def test_commands_are_shown_at_the_start(s, tmp_path):
     out = drive(s, ["q"], tmp_path)
-    assert "n new certificate request" in out and "w files written for devices" in out
+    assert "n new certificate request" in out and "w files for devices" in out
     assert "h for all commands" not in out                       # the hint only after later lists
     assert "h for all commands" in drive(s, ["t", "q"], tmp_path)
 
@@ -799,7 +778,7 @@ def test_commands_are_shown_at_the_start(s, tmp_path):
 def test_session_starts_by_reading_the_router(s, tmp_path):
     s.sim.add(generate("new-device")[1])                  # appeared on the router since the last scan
     out = drive(s, ["q"], tmp_path)
-    assert out.startswith("Reading corp-devices ...") and "new-device" in out
+    assert out.startswith("Connecting to corp-devices...") and "new-device" in out
 
 
 def test_no_router_no_session(s, tmp_path, monkeypatch):
@@ -825,3 +804,165 @@ def test_ssh_session_is_shown_unless_quiet(tmp_path, capsys):
     cli.echo("router said \x1b[2Jhi\n")                          # control characters never reach the terminal
     assert capsys.readouterr().err == "router said ?[2Jhi\n"
     assert cli.parser().parse_intermixed_args(["-q", "192.0.2.1", "expiring"]).quiet
+
+
+# ---- optional: offering files over TFTP (skipped without tftpy)
+def free_udp_port():
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def fetch_later(port, names, got, tries=50):
+    """A device: fetch each name over TFTP once the server answers."""
+    import io, threading, time
+    tftpy = pytest.importorskip("tftpy")
+
+    def run():
+        for name in names:
+            for _ in range(tries):
+                out = io.BytesIO()
+                try:
+                    tftpy.TftpClient("127.0.0.1", port).download(name, out, timeout=1, retries=1)
+                    got[name] = out.getvalue()
+                    break
+                except Exception:
+                    time.sleep(0.1)
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t
+
+
+def test_tftp_share_serves_only_its_files_until_fetched(tmp_path):
+    import io
+    tftpy = pytest.importorskip("tftpy")
+    from iosca.tftp import Share
+    a, b = tmp_path / "dev.example.net.pem", tmp_path / "dev.example.net.key"
+    a.write_text("certificate\n" * 300)
+    b.write_text("key\n" * 10)
+    port, seen = free_udp_port(), []
+    share = Share([a, b], port, on_fetch=lambda n, who: seen.append(n))
+    share.start()
+    try:
+        out = io.BytesIO()
+        tftpy.TftpClient("127.0.0.1", port).download("/any/path/dev.example.net.pem", out, timeout=2, retries=2)
+        assert out.getvalue() == a.read_bytes() and not share.wait(0.3)          # one of two: still on
+        with pytest.raises(Exception):
+            tftpy.TftpClient("127.0.0.1", port).download("other.pem", io.BytesIO(), timeout=1, retries=1)
+        tftpy.TftpClient("127.0.0.1", port).download("dev.example.net.key", io.BytesIO(), timeout=2, retries=2)
+        assert share.wait(2) and seen == ["dev.example.net.pem", "dev.example.net.key"]
+    finally:
+        share.stop()
+
+
+def test_new_certificate_opens_its_screen_with_tftp(s, tmp_path):
+    pytest.importorskip("tftpy")
+    from iosca.interactive import App
+    port, got = free_udp_port(), {}
+    t = fetch_later(port, ["cam.example.net.key", "cam.example.net.pem"], got)
+    out, answers = [], iter(["n", "2", "cam.example.net", "", "", "", "t", "", "q"])   # issued: its screen, then t
+    app = App(s, "tester", ask=lambda p: (out.append(p), next(answers))[1], out=out.append, outdir=tmp_path,
+              colour=False, tftp_port=port)
+    assert app.run() == 0
+    t.join(10)
+    text = "\n".join(out)
+    assert "Serial 02 · valid" in text and "f save files" in text and "Offer it over TFTP" not in text
+    assert "tftp://" in text and "All fetched. TFTP stopped." in text
+    assert got["cam.example.net.pem"] == (tmp_path / "cam.example.net.pem").read_bytes()
+    assert any("offered over TFTP" in r["message"] and "fetched: cam.example.net.key by 127.0.0.1" in r["message"]
+               for r in s.store.activity(N, 5))
+
+
+def test_offer_over_tftp_from_the_certificate_screen(s, tmp_path):
+    pytest.importorskip("tftpy")
+    from iosca.interactive import App
+    cid = s.issue(N, pem(generate("rtr9.example.com")[1]), "alice")
+    serial = rec(s, cid)["serial"]
+    port, got = free_udp_port(), {}
+    t = fetch_later(port, ["rtr9.example.com.pem"], got)       # nothing on disk yet: the stored certificate is saved first
+    out, answers = [], iter([serial, "t", "", "q"])
+    app = App(s, "tester", ask=lambda p: (out.append(p), next(answers))[1], out=out.append, outdir=tmp_path,
+              colour=False, tftp_port=port)
+    app.run()
+    t.join(10)
+    assert "t offer its files over TFTP" in "\n".join(out) and "All fetched" in "\n".join(out)
+    assert got["rtr9.example.com.pem"].count(b"BEGIN CERTIFICATE") == 2
+
+
+def test_no_tftp_offer_without_tftpy(s, tmp_path, monkeypatch):
+    from iosca import interactive
+    monkeypatch.setattr(interactive, "TFTP", None)
+    out = drive(s, ["n", "2", "cam.example.net", "", "", "", "q"], tmp_path)
+    assert "TFTP" not in out and (tmp_path / "cam.example.net.key").exists()
+
+
+def test_ca_certificate_offered_over_tftp(s, tmp_path):
+    pytest.importorskip("tftpy")
+    from iosca.interactive import App
+    port, got = free_udp_port(), {}
+    t = fetch_later(port, [f"{N}-ca.pem"], got)
+    out, answers = [], iter(["01", "t", "", "q"])               # the CA's row: nothing on disk yet, so saved first
+    app = App(s, "tester", ask=lambda p: (out.append(p), next(answers))[1], out=out.append, outdir=tmp_path,
+              colour=False, tftp_port=port)
+    app.run()
+    t.join(10)
+    text = "\n".join(out)
+    assert "c save it" in text and "t offer it over TFTP" in text and "All fetched" in text
+    assert got[f"{N}-ca.pem"] == (tmp_path / f"{N}-ca.pem").read_bytes()
+    assert x509.load_pem_x509_certificate(got[f"{N}-ca.pem"]) == s.sim.ca
+
+
+def test_ca_certificate_screen_without_tftp(s, tmp_path, monkeypatch):
+    from iosca import interactive
+    monkeypatch.setattr(interactive, "TFTP", None)
+    out = drive(s, ["01", "c", "", "q"], tmp_path)
+    assert "c save it" in out and "t offer" not in out and "Nothing to do" not in out
+    assert (tmp_path / f"{N}-ca.pem").exists()
+
+
+# ---- saving any issued certificate, from the router's own copy
+def test_hexdump_round_trip():
+    from iosca.server import parse_hexdump
+    from iosca.sim import Channel as Device
+    for data in (b"", b"x", bytes(range(256)) * 3 + b"tail"):
+        dump = Device.hexdump(data)
+        assert parse_hexdump("more /binary flash:/pki/1.crt\n\n" + dump + "\nrtr#") == data
+    assert "XXXX" in Device.hexdump(b"abc")                                   # padding past the end
+
+
+def test_fetch_a_certificate_the_app_did_not_issue(tmp_path):
+    s = demo_service()                        # serials 2-6 were issued on the router, not through the app
+    s.scan(N)
+    assert not any(r["serial"] == "5" for r in s.store.records(N))
+    pem_ = s.fetch_certificate(N, "05")
+    assert x509.load_pem_x509_certificate(pem_.encode()) == s.sim.issued[4]
+    with pytest.raises(WorkflowError):
+        s.fetch_certificate(N, "99")                                            # not in the list
+    s.sim.level = "Minimum - no cert data written to storage"
+    s.scan(N)
+    with pytest.raises(WorkflowError, match="keeps no copies"):
+        s.fetch_certificate(N, "05")
+
+
+def test_save_files_for_any_certificate(tmp_path, monkeypatch):
+    from iosca import interactive
+    monkeypatch.setattr(interactive, "TFTP", None)
+    s = demo_service()
+    s.scan(N)
+    out = drive(s, ["05", "f", "", "q"], tmp_path)
+    assert "Fetching it from the router" in out
+    f = tmp_path / "branch-rtr-07.example.com.pem"
+    certs = x509.load_pem_x509_certificates(f.read_bytes())
+    assert certs[0] == s.sim.issued[4] and certs[1] == s.sim.ca               # certificate, then the CA
+    assert "branch-rtr-07.example.com.pem" in drive(s, ["w", "", "q"], tmp_path)   # w finds it by the router's names
+
+
+def test_delete_from_the_new_certificates_screen(s, tmp_path, monkeypatch):
+    from iosca import interactive
+    monkeypatch.setattr(interactive, "TFTP", None)
+    out = drive(s, ["n", "2", "ap.example.net", "", "", "3", "d", "d", "y", "", "q"], tmp_path, [""])
+    assert "This file includes the private key! Delete the file once the device has it (d)." in out
+    assert "d delete its file" in out and "Deleted 1 file." in out
+    assert not (tmp_path / "ap.example.net-with-key.pem").exists()
+    assert "dismiss" not in out.lower()

@@ -9,6 +9,7 @@ import glob
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from cryptography import x509
@@ -16,6 +17,14 @@ from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from . import csr as C
 from .service import ERRORS
+
+try:
+    from . import tftp as TFTP           # optional: needs tftpy; without it, no TFTP offers
+except ImportError:
+    TFTP = None
+
+TFTP_MINUTES = 15                        # how long to offer files at most
+NAMED = r"(-chain|-with-key)?(-\d+)?\.(key|p12|pem|csr)"   # files named after a certificate
 
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
@@ -32,6 +41,12 @@ def clean(text):
 
 SECRET = {"key": "private key", "p12": ".p12 with key", "pem+key": ".pem with key"}
 LABELS = {**SECRET, "cert": "certificate", "csr": "CSR", "ca": "CA certificate", None: "file"}
+
+
+def common_name(subject):
+    """The CN from a subject as the router lists it: 'cn=a ou=b', 'cn=a,o=b' or 'x=1+hostname=y cn=a'."""
+    m = re.search(r"(?:^|[\s,+])cn=([^\s,+]+)", subject or "", re.I)
+    return m[1] if m else None
 
 
 def file_kind(filename):
@@ -52,7 +67,8 @@ class Quit(Exception):
 
 
 class App:
-    def __init__(self, svc, by, ask=input, secret=getpass.getpass, out=print, outdir=".", colour=None, demo=False):
+    def __init__(self, svc, by, ask=input, secret=getpass.getpass, out=print, outdir=".", colour=None, demo=False,
+                 tftp_port=69):
         self.svc, self.by, self._ask, self._secret, self._out = svc, by, ask, secret, out
         self.outdir = Path(outdir)
         if colour is None:
@@ -61,7 +77,7 @@ class App:
                       and (sys.platform != "win32" or "WT_SESSION" in os.environ))
         self.colour = colour
         self.demo, self.certs, self.shown, self.pending, self.filter = demo, [], [], [], ""
-        self.current = None              # the CA in use, so files written for it can be listed later
+        self.tftp_port, self.just_written = tftp_port, []
 
     # ---- input and output
     def say(self, text="", style=None):
@@ -106,7 +122,7 @@ class App:
     def connect(self, name):
         """Every session starts from the router's current state. Without it nothing
         can be shown or done, so the app stops."""
-        self.say(f"Reading {self.svc.ca(name).host} ...", "dim")
+        self.say(f"Connecting to {self.svc.ca(name).host}...", "dim")
         try:
             self.svc.scan(name)
             return True
@@ -121,7 +137,6 @@ class App:
         return data.get("hostname") or self.svc.ca(name).host
 
     def ca_loop(self, name):
-        self.current = name
         self.overview(name, hint=False)
         self.say()
         self.help()                      # the commands, once at the start; h shows them again
@@ -174,11 +189,11 @@ class App:
                 self.say("\nCancelled. If it was talking to the router, scan (s) to see where things stand.", "warn")
 
     def help(self):
-        self.say("  <serial>  a certificate: details, files, renew, revoke, dismiss, remove stored copy\n"
+        self.say("  <serial>  a certificate: details, files, renew, revoke, remove stored copy\n"
                  "  r<number> a waiting request (pending): approve or reject\n"
                  "  s scan the CA       n new certificate request: the device's CSR, or a key made here\n"
                  "  e enroll an IOS device   c save the CA certificate   r router's revocation list\n"
-                 "  w files written for devices (keys, bundles, certificates): list and delete\n"
+                 "  w files for devices in the output folder (keys, bundles, certificates): list and delete\n"
                  "  l activity log      /text show only matching certificates (/ alone: all)\n"
                  "  t or Enter: show the list again   q quit")
 
@@ -209,12 +224,12 @@ class App:
         waiting = [r for r in self.pending if not q or q in r["subject"].lower()]
         self.say(f"\nCertificates{f' matching {self.filter!r}' if q else ''}, newest first: {len(v['attention'])} to "
                  f"renew (!), {len(self.pending)} waiting for approval (?). Expired over {ca.ignore_expired_days} "
-                 f"days ago or dismissed (-) is not reported.")
+                 f"days ago is not reported.")
         self.say(f"    {'serial':<7} {'state':<18} {'expires':<11} subject", "dim")
         for r in waiting:
             self.say(f"  ? {'r' + str(r['id']):<7} {'pending':<18} {'':<11} {r['subject']}", "expiring")
         for c in self.shown:
-            mark = "!" if c["attention"] else "-" if c["dismissed"] else " "
+            mark = "!" if c["attention"] else " "
             end = f"{c['expires']:%Y-%m-%d}" if c["expires"] else "?"
             state = "CA itself" if c["state"] == "ca" else c["state"]
             style = ({"valid": "valid", "expiring": "expiring", "expired": "expired"}.get(c["state"])
@@ -245,9 +260,6 @@ class App:
             self.say(f"Serial {sn(c['serial'])} · {c['state']} · expires "
                      f"{c['expires']:%Y-%m-%d %H:%M} UTC{when}" if c["expires"] else f"Serial {sn(c['serial'])} · {c['state']}")
             self.say(f"  {c['subject']}")
-            if c["dismissed"]:
-                d = c["dismissed"]
-                self.say(f"  Dismissed by {d['by']} on {d['at'][:10]}" + (f": {d['note']}" if d["note"] else ""), "dim")
             if r and r["by"].startswith("import"):
                 self.say(f"  Imported ({r['by']}); issued {r['created'][:10]}" + ("" if r["cert"] else " · certificate not stored, CSR kept"))
             elif r:
@@ -256,29 +268,39 @@ class App:
                 for note in filter(None, (r["notes"] or "").split("; ")):
                     self.say(f"  ! {note}", "warn")
             acts = []
-            if r and r["cert"]:
+            device = c["state"] != "ca"              # a device's certificate, not the CA's own
+            label = r["name"] if r else common_name(c["subject"]) or f"serial-{sn(c['serial'])}"
+            if device:
                 acts.append("f save files")
             if r and r["csr"]:
                 acts += ["n renew with a new key", "s renew with the same key"]
             if r and r["cert"]:
                 acts.append("x remove stored certificate (keeps the CSR)")
+            if device and TFTP:
+                acts.append("t offer its files over TFTP")
+            if c["state"] == "ca":           # the CA's own certificate: what devices install to trust it
+                acts.append("c save it")
+                if TFTP:
+                    acts.append("t offer it over TFTP")
             if c["state"] in ("valid", "expiring", "replaced"):
                 acts.append("v revoke")
-            if c["dismissed"]:
-                acts.append("u report for renewal again")
-            elif c["state"] not in ("ca", "revoked"):
-                acts.append("d dismiss (will not be renewed)")
+            mine = ({p: k for p, k in self.on_disk(name).items() if k == "ca"} if not device
+                    else self.on_disk(name, label))      # its files in the output folder
+            if mine:
+                acts.append(f"d delete its file{'s' if len(mine) > 1 else ''}")
             if not acts:
                 self.say("  Nothing to do with this one.", "dim")
                 return
             a = self.ask(f"  {' · '.join(acts)} · Enter to go back: ")
             if a == "":
                 return
-            if a == "f" and r and r["cert"]:
-                self.save_files(r, "  ")             # on the certificate screen, indented like its menu
+            if a == "f" and device:
+                cert_pem = self.certificate_pem(name, c, r)
+                if cert_pem:
+                    self.save_cert(name, label, cert_pem, "  ")     # indented like this screen's menu
             elif a == "n" and r and r["csr"]:
-                self.say("  A new key with the same name and extensions as before. The key is written to a file\n"
-                         "  for the device and not kept here.")
+                self.say("  A new key with the same name and extensions as before. It is written to a file for the\n"
+                         "  device; the app does not store it.")
                 out = self.choose_output(self.guess_format(r["csr"]))
                 if out and self.yes("  Ask the CA for the new certificate?", True):
                     self.say("  Talking to the router...", "dim")
@@ -294,7 +316,31 @@ class App:
                     new = self.attempt(lambda: self.svc.renew(name, r["id"], self.by), "Renewed. Install the new certificate on the device.")
                     if new:
                         self.save_files(self.svc.record(name, new), "  ")
+                        self.open_certificate(name, new)     # the new certificate's own screen
                         return
+            elif a == "c" and c["state"] == "ca":
+                self.save_ca(name, "  ")
+            elif a == "t" and c["state"] == "ca" and TFTP:
+                found = sorted(p for p, kind in self.on_disk(name).items() if kind == "ca")[:1]
+                if not found:                          # not on disk yet: save it first
+                    self.just_written = []
+                    self.save_ca(name, "  ")
+                    found = list(self.just_written)
+                if found:
+                    self.serve_tftp(name, found, "  ")
+            elif a == "t" and device and TFTP:
+                found = sorted(self.on_disk(name, label))
+                if not found:                          # nothing on disk: save the certificate first
+                    cert_pem = self.certificate_pem(name, c, r)
+                    if cert_pem:
+                        self.just_written = []
+                        self.save_cert(name, label, cert_pem, "  ")
+                        found = list(self.just_written)
+                if found:
+                    self.say("  Files for it on disk:")
+                    for p in found:
+                        self.say(f"    {LABELS.get(file_kind(p.name), 'file'):<14} {p}")
+                    self.serve_tftp(name, found, "  ")
             elif a == "x" and r and r["cert"]:
                 if self.yes("  Delete the stored certificate? The CSR stays, so it can still be renewed."):
                     self.attempt(lambda: self.svc.forget(name, c["serial"], self.by), "  Stored certificate removed; the CSR is kept.")
@@ -308,15 +354,8 @@ class App:
                 self.say("  Talking to the router...", "dim")
                 if self.attempt(lambda: self.svc.revoke(name, c["serial"], reason, self.by), f"Serial {sn(c['serial'])} revoked"):
                     return
-            elif a == "d" and not c["dismissed"] and c["state"] not in ("ca", "revoked"):
-                note = self.ask("  Note, for example why (optional): ")
-                if self.attempt(lambda: self.svc.dismiss(name, c["serial"], note, self.by),
-                                f"Serial {sn(c['serial'])} dismissed: it will not be reported for renewal"):
-                    return
-            elif a == "u" and c["dismissed"]:
-                if self.attempt(lambda: self.svc.undismiss(name, c["serial"], self.by),
-                                f"Serial {sn(c['serial'])} is reported for renewal again"):
-                    return
+            elif a == "d" and mine:
+                self.delete_files(name, mine, "  ")
             else:
                 self.say("  Not one of the choices.", "warn")
 
@@ -333,25 +372,36 @@ class App:
                 continue
             with os.fdopen(fd, "wb") as f:
                 f.write(body if isinstance(body, bytes) else body.encode())
-            if self.current:             # remember where it went (not what is in it), for w
-                self.svc.store.wrote(self.current, path.resolve(), file_kind(path.name))
+            self.just_written.append(path)
             return path
         raise OSError(f"too many files called {stem} already")
 
     def save_files(self, r, indent=""):
-        ca_pem = (self.svc.store.scan(r["ca"]) or {}).get("ca_pem") or ""
-        p = self.attempt(lambda: self.write(f"{r['name']}.pem", r["cert"] + ca_pem))
+        self.save_cert(r["ca"], r["name"], r["cert"], indent)
+
+    def save_cert(self, name, label, cert_pem, indent=""):
+        """LABEL.pem: the certificate followed by the CA certificate."""
+        ca_pem = (self.svc.store.scan(name) or {}).get("ca_pem") or ""
+        p = self.attempt(lambda: self.write(f"{label}.pem", cert_pem + ca_pem))
         if p:
             self.say(f"{indent}Saved {p}: certificate followed by the CA certificate.", "ok")
 
-    def save_ca(self, name):
+    def certificate_pem(self, name, c, r):
+        """A certificate: the app's stored copy, or else the router's own."""
+        if r and r["cert"]:
+            return r["cert"]
+        self.say("  Fetching it from the router...", "dim")
+        return self.attempt(lambda: self.svc.fetch_certificate(name, c["serial"]))
+
+    def save_ca(self, name, indent=""):
+        """The CA certificate alone, for devices that must trust certificates from this CA."""
         ca_pem = (self.svc.store.scan(name) or {}).get("ca_pem")
         if not ca_pem:
-            self.say("Scan the CA first.", "warn")
+            self.say(f"{indent}Scan the CA first.", "warn")
             return
         p = self.attempt(lambda: self.write(f"{name}-ca.pem", ca_pem))
         if p:
-            self.say(f"Saved {p}", "ok")
+            self.say(f"{indent}Saved {p}: the CA certificate, for devices that need to trust this CA.", "ok")
 
     # ---- issuing
     def new_request(self, name):
@@ -393,7 +443,7 @@ class App:
             self.issued(name, cid)
 
     def new_key(self, name, profile):
-        self.say("The app keeps no copy of the key.", "dim")
+        self.say("The key is written to a file for the device; the app does not store it.", "dim")
         cn = self.ask("Device name: its DNS name (host.example.net) or IP address (Enter to cancel): ")
         if not cn:
             return
@@ -469,7 +519,8 @@ class App:
         return fmt, pw
 
     def deliver(self, name, cid, key, fmt, pw):
-        """Write the new key out for the device, with its certificate. The app keeps no copy of the key."""
+        """Write the new key out for the device, with its certificate. The file is the only copy of the key."""
+        self.just_written = []
         r = self.svc.record(name, cid)
         self.say(f"Issued serial {sn(r['serial'])} to {r['name']}, valid to {r['expires'][:10]}.", "ok")
         for note in filter(None, (r["notes"] or "").split("; ")):
@@ -479,29 +530,41 @@ class App:
             body = C.bundle(r["name"], key, cert, self.svc.ca_certs(r["ca"]), pw)
             p = self.attempt(lambda: self.write(f"{r['name']}.p12", body, 0o600))
             if p:
-                self.say(f"Saved {p}: key, certificate and CA certificate.", "ok")
+                self.say(f"Saved {p}: the private key, certificate and CA certificate, protected by your password.", "ok")
         elif fmt == "pem+key":
             ca_pem = (self.svc.store.scan(r["ca"]) or {}).get("ca_pem") or ""
             body = r["cert"] + ca_pem + (C.key_pem_encrypted(key, pw) if pw else C.key_pem(key)).decode()
             p = self.attempt(lambda: self.write(f"{r['name']}-with-key.pem", body, 0o600))
             if p and pw:
-                self.say(f"Saved {p}: certificate, CA certificate and the key, encrypted with your password.\n"
+                self.say(f"Saved {p}: certificate, CA certificate and the private key, encrypted with your password.\n"
                          "On the device, give the same password as the certificate (or key) password.", "ok")
             elif p:
-                self.say(f"Saved {p}: certificate, CA certificate and the key (not encrypted; only you can read it).", "ok")
+                self.say(f"Saved {p}: certificate, CA certificate and the private key, unencrypted.", "ok")
         else:
             p = self.attempt(lambda: self.write(f"{r['name']}.key", C.key_pem(key), 0o600))
             if p:
-                self.say(f"Saved {p}: the private key (only you can read it).", "ok")
+                self.say(f"Saved {p}: the private key, unencrypted.", "ok")
             self.save_files(r)
-        self.say("The app kept no copy of the key. Delete the key file once the device has it.", "dim")
+        self.say("The .key file is the private key! Delete it once the device has it (d)." if fmt == "pem" else
+                 "This file includes the private key! Delete the file once the device has it (d).", "warn")
+        self.open_certificate(name, cid)
 
     def issued(self, name, cid):
+        self.just_written = []
         r = self.svc.record(name, cid)
         self.say(f"Issued serial {sn(r['serial'])} to {r['name']}, valid to {r['expires'][:10]}.", "ok")
         for note in filter(None, (r["notes"] or "").split("; ")):
             self.say(f"! {note}", "warn")
         self.save_files(r)
+        self.open_certificate(name, cid)
+
+    def open_certificate(self, name, cid):
+        """After issuing: the new certificate's screen, as if it had been picked from the list
+        (save files, offer them over TFTP, and the rest)."""
+        serial = self.svc.record(name, cid)["serial"]
+        c = next((c for c in self.svc.view(name)["certs"] if c["serial"] == serial), None)
+        if c:
+            self.certificate(name, c)
 
     def enroll(self, name):
         self.say("\nThe device makes its own key, requests a certificate over SCEP, and renews by itself at 80%\n"
@@ -541,43 +604,96 @@ class App:
         self.say(crl or "No revocation list read. Scan the CA first.")
 
     def files(self, name):
-        """Files written for devices that are still on disk: the ones the app noted, and older
-        ones named after a certificate in the output folder."""
-        found = {}
-        for x in self.svc.store.written(name):
-            if Path(x["path"]).is_file():
-                found[Path(x["path"])] = x["kind"]
-        for r in self.svc.store.records(name):
-            stem = re.sub(r"[^A-Za-z0-9._-]", "_", r["name"])
-            for p in self.outdir.glob(glob.escape(stem) + "*"):
-                if p.is_file() and re.fullmatch(re.escape(stem) + r"(-chain|-with-key)?(-\d+)?\.(key|p12|pem|csr)", p.name):
-                    found.setdefault(p.resolve(), file_kind(p.name))
+        """Files for devices in the output folder (named after a certificate the app knows, or the
+        CA certificate): list them, and delete those holding a key, or all."""
+        found = self.on_disk(name)
         if not found:
-            self.say(f"No files written for devices are on disk (those the app noted, or named after a "
-                     f"certificate in {self.outdir.resolve()}).")
+            self.say(f"No files for devices in {self.outdir.resolve()} (files named after a certificate, "
+                     "or the CA certificate).")
             return
+        self.say(f"\nFiles for devices in {self.outdir.resolve()}:")
+        self.delete_files(name, found)
+
+    def delete_files(self, name, found, indent=""):
+        """List files {path: kind}, then delete those holding a private key (k), or all (d)."""
         files = sorted(found.items(), key=lambda kv: (kv[1] not in SECRET, str(kv[0])))
         secret = [p for p, k in files if k in SECRET]
-        self.say("\nFiles written for devices, still on disk:")
+        plural = lambda n: f"{n} file{'s' if n != 1 else ''}"
         for p, k in files:
-            self.say(f"  {LABELS.get(k, k):<14} {p}", "warn" if k in SECRET else None)
-        acts = ([f"k delete the {len(secret)} holding a private key"] if secret else []) + [f"a delete all {len(files)}"]
-        a = self.ask(f"{' · '.join(acts)} · Enter to go back: ")
-        doomed = secret if a == "k" and secret else [p for p, _ in files] if a == "a" else None
+            self.say(f"{indent}  {LABELS.get(k, k):<14} {p}", "warn" if k in SECRET else None)
+        acts = ([f"k delete the {plural(len(secret))} holding a private key"] if secret else []) + \
+               [f"d delete {'it' if len(files) == 1 else f'all {len(files)}'}"]
+        a = self.ask(f"{indent}{' · '.join(acts)} · Enter to go back: ")
+        doomed = secret if a == "k" and secret else [p for p, _ in files] if a == "d" else None
         if not doomed:
             if a:
-                self.say("Not one of the choices.", "warn")
+                self.say(f"{indent}Not one of the choices.", "warn")
             return
-        self.say("A deleted key cannot be recovered. If a device needs its key or certificate again later, make a\n"
-                 "new one instead (n on its certificate renews it with a new key). Certificate files without a key\n"
-                 "can be saved again with f while the certificate is stored.", "warn")
-        if not self.yes(f"Delete {len(doomed)} file(s)?"):
+        if any(found[p] in SECRET for p in doomed):
+            self.say(f"{indent}A deleted key cannot be recovered. If a device needs it again later, make a new one\n"
+                     f"{indent}(n on its certificate renews it with a new key). Certificate files without a key can\n"
+                     f"{indent}be saved again with f.", "warn")
+        if not self.yes(f"{indent}Delete {plural(len(doomed))}?"):
             return
         gone = [p for p in doomed if self.attempt(lambda p=p: os.remove(p))]
-        self.svc.store.unwrote(name, gone)
-        self.svc.store.log(self.by, name, f"deleted {len(gone)} file(s) written for devices: "
-                                          + ", ".join(p.name for p in gone))
-        self.say(f"Deleted {len(gone)} file(s).", "ok")
+        self.svc.store.log(self.by, name, f"deleted {plural(len(gone))} for devices: " + ", ".join(p.name for p in gone))
+        self.say(f"{indent}Deleted {plural(len(gone))}.", "ok")
+
+    def on_disk(self, name, only=None):
+        """Files for devices in the output folder, {path: kind}: those named after a certificate the
+        app knows (NAME.key, NAME.pem, NAME-with-key.pem, NAME.p12, NAME.csr...) and the CA
+        certificate it saves. Only those, so unrelated files in a shared folder (Downloads) are
+        never listed or deleted. only: just the files for that certificate name."""
+        safe = lambda s: re.sub(r"[^A-Za-z0-9._-]", "_", s)
+        if only is not None:
+            stems = {safe(only)}
+        else:                            # every certificate the app or the router's list knows
+            stems = {safe(r["name"]) for r in self.svc.store.records(name)}
+            stems |= {safe(cn) for c in self.svc.view(name)["certs"] if (cn := common_name(c["subject"]))}
+        found = {}
+        if only is None:
+            for p in self.outdir.glob(glob.escape(re.sub(r"[^A-Za-z0-9._-]", "_", name)) + "-ca*.pem"):
+                if p.is_file() and file_kind(p.name) == "ca":
+                    found[p.resolve()] = "ca"
+        for stem in stems:
+            for p in self.outdir.glob(glob.escape(stem) + "*"):
+                if p.is_file() and re.fullmatch(re.escape(stem) + NAMED, p.name):
+                    found.setdefault(p.resolve(), file_kind(p.name))
+        return found
+
+    def serve_tftp(self, name, paths, indent=""):
+        """Serve these files over TFTP until each has been fetched, Ctrl-C, or TFTP_MINUTES."""
+        # the address facing the router (devices are usually on that network), else the default route's
+        here = (TFTP.address_towards(self.svc.ca(name).host) or TFTP.address_towards("192.0.2.1")
+                or "this machine's address")
+        share = TFTP.Share(paths, self.tftp_port,
+                           on_fetch=lambda n, who: self.say(f"{indent}Fetched {n} (by {who})", "ok"))
+        try:
+            share.start()
+        except OSError as e:
+            self.say(f"{indent}Cannot use UDP port {self.tftp_port}: {e}. "
+                     "On Linux, port 69 needs root: try --tftp-port with a port above 1023.", "bad")
+            return
+        port = "" if self.tftp_port == 69 else f":{self.tftp_port}"
+        self.say(f"{indent}TFTP is on until {'the file has' if len(paths) == 1 else 'each file has'} been fetched "
+                 f"(at most {TFTP_MINUTES} minutes; Ctrl-C stops it):")
+        for p in paths:
+            self.say(f"{indent}  tftp://{here}{port}/{p.name}")
+        self.say(f"{indent}On the device: server {here}{'' if not port else ', port ' + port[1:]}, and the file name "
+                 "(any path in front of it works).", "dim")
+        end = time.monotonic() + TFTP_MINUTES * 60
+        try:
+            while not share.wait(0.5) and time.monotonic() < end:     # short waits, so Ctrl-C works on Windows too
+                pass
+        except KeyboardInterrupt:
+            pass
+        finally:
+            share.stop()
+        got = [f"{n} by {who}" for n, who in share.fetched.items()]
+        self.svc.store.log(self.by, name, f"offered over TFTP: {', '.join(p.name for p in paths)}; "
+                                          f"fetched: {', '.join(got) or 'nothing'}")
+        complete = share.done.is_set()
+        self.say(f"{indent}{'All fetched. ' if complete else ''}TFTP stopped.", "ok" if complete else "warn")
 
     def log(self, name):
         rows = self.svc.store.activity(name, 25)
