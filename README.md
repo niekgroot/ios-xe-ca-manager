@@ -2,13 +2,18 @@
 
 An interactive terminal app and command line for an ISR running the IOS-XE
 certificate server (`crypto pki server`). The router stays the CA and holds the
-CA key. The app drives it over SSH. Nothing listens on the network: it runs
-only while you use it, with your own SSH key.
+CA key. The app drives it over SSH. It runs only while you use it, with your
+own SSH key, and listens on the network only while you offer files to a device
+over TFTP.
+
+![The interactive app on the built-in demo CA](screenshot.png)
 
 > **Partly tested on a real router** (IOS-XE 26.02.1 on an ISR): scanning,
-> and issuing from a CSR with manual approval. Revoking, one-time passwords
-> and SCEP enrollment have only been run against the simulator in
-> `iosca/sim.py`; see [TESTPLAN.md](TESTPLAN.md).
+> issuing from a CSR with manual approval and with a key made by the app,
+> saving certificates from the router's own copies, and offering files to
+> devices over TFTP. Revoking, one-time passwords and SCEP enrollment have
+> only been run against the simulator in `iosca/sim.py`; see
+> [TESTPLAN.md](TESTPLAN.md).
 
 ## Try it without a router
 
